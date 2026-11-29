@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session cleaner",
+    "description": "Delete sessions from the row context menu together with their subagent children, move them to Trash, and manage every session from a workspace-grouped panel."
+  }
+}
