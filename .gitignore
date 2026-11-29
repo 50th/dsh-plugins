@@ -1,0 +1,37 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 日志
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 构建与测试产物
+dist/
+coverage/
+*.tsbuildinfo
+
+# 插件构建产物（pnpm build 生成）
+packages/*/index.js
+packages/*/client.js
+packages/*/*.js.map
+packages/*/.build/
+
+# 本地环境与密钥
+.env
+.env.*
+!.env.example
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# 临时文件
+*.tmp
+*.temp
