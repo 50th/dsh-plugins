@@ -1,7 +1,7 @@
 /**
- * 侧栏徽标与插件状态接口使用的积分状态。
+ * 插件页面与状态接口使用的账号状态（积分、模型、登录态）。
  *
- * 权益读取做短暂缓存：徽标会轮询，而上游摘要只在请求消耗积分时才变化，
+ * 权益读取做短暂缓存：面板会轮询，而上游摘要只在请求消耗积分时才变化，
  * 每次读取都是对用户账号的一次真实网络调用。
  */
 
@@ -89,11 +89,21 @@ export function summarizeCredits(payload: unknown): CreditSummary {
 /** 状态文档。 */
 export type StatusDocument = Record<string, unknown>
 
+/** 面板展示的模型条目。 */
+export interface ModelSummary {
+  id: string
+  name: string
+  description?: string
+  contextWindow?: number
+  efforts?: string[]
+  defaultEffort?: string
+}
+
 /** `CreditStatus` 依赖。 */
 export interface CreditStatusDeps {
   auth: TraeAuth
   upstream: TraeUpstream
-  modelCount: () => number
+  models: () => readonly ModelSummary[]
 }
 
 /**
@@ -102,7 +112,7 @@ export interface CreditStatusDeps {
 export class CreditStatus {
   private readonly auth: TraeAuth
   private readonly upstream: TraeUpstream
-  private readonly modelCount: () => number
+  private readonly models: () => readonly ModelSummary[]
   private cache?: StatusDocument
   private cachedAt = 0
   private lastForcedAt = 0
@@ -113,7 +123,7 @@ export class CreditStatus {
   constructor(deps: CreditStatusDeps) {
     this.auth = deps.auth
     this.upstream = deps.upstream
-    this.modelCount = deps.modelCount
+    this.models = deps.models
   }
 
   /**
@@ -126,12 +136,14 @@ export class CreditStatus {
     if (force) this.lastForcedAt = Date.now()
     if (!force && this.cache !== undefined && Date.now() - this.cachedAt < CACHE_TTL_MS) return this.cache
 
+    const modelList = this.models().map((entry) => ({ ...entry }))
     const session: TraeSession | undefined = await this.auth.current()
     if (session === undefined) {
       const status: StatusDocument = {
         signedIn: false,
+        models: modelList.length,
+        modelList,
         checkedAt: Date.now(),
-        models: this.modelCount(),
         error: '未找到 Trae 登录态：请先登录 Trae CN 桌面端',
       }
       this.cache = status
@@ -146,7 +158,8 @@ export class CreditStatus {
         name: typeof account.username === 'string' ? account.username : session.userId ?? 'Trae 用户',
         ...(typeof account.avatar_url === 'string' && account.avatar_url !== '' ? { avatar: account.avatar_url } : {}),
       },
-      models: this.modelCount(),
+      models: modelList.length,
+      modelList,
       checkedAt: Date.now(),
     }
 

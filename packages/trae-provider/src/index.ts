@@ -2,7 +2,7 @@
  * Trae 模型接入插件（宿主半）。
  *
  * 注册 `trae` provider 路由（调用本机已登录的 Trae 账号，消耗 Trae 积分），
- * 并为侧栏徽标提供账号积分摘要。凭据来自本机 Trae 桌面端会话，无需在
+ * 并为插件页面提供账号积分与模型摘要。凭据来自本机 Trae 桌面端会话，无需在
  * DSH 设置里粘贴任何 token。
  */
 
@@ -77,7 +77,7 @@ export function apply(context: Context, config?: PluginConfig): void {
   const status = new CreditStatus({
     auth,
     upstream,
-    modelCount: () => catalog.entries.length,
+    models: () => catalog.entries,
   })
 
   // registerAdapter 自身已绑定 fiber 生命周期，无需再包一层释放。

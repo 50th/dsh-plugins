@@ -15,6 +15,7 @@ type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<voi
 interface StatusBody {
   signedIn?: boolean
   models?: number
+  modelList?: Array<{ id: string; name: string }>
   error?: string
 }
 
@@ -182,6 +183,9 @@ test('trae-provider host half', async () => {
     const signedOut = await call('GET', '/plugins/trae-provider/status')
     assert.equal(signedOut.status, 200)
     assert.equal(signedOut.body.signedIn, false)
+    assert.ok(Array.isArray(signedOut.body.modelList), '状态文档应携带模型清单')
+    assert.ok((signedOut.body.modelList?.length ?? 0) >= 30, '内置模型目录应在未登录时同样可见')
+    assert.equal(signedOut.body.models, signedOut.body.modelList?.length)
     assert.ok(warnings.length >= 1, '目录刷新失败应记录警告');
 
     for (const dispose of disposers) dispose()
@@ -235,7 +239,7 @@ test('credit failures are cached and forced refresh is throttled', async () => {
   const status = new CreditStatus({
     auth: auth as unknown as TraeAuth,
     upstream: upstream as unknown as import('../src/upstream.ts').TraeUpstream,
-    modelCount: () => 30,
+    models: () => [],
   })
 
   const first = await status.read(true)
