@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Trae 模型接入",
-    "description": "把本机 Trae 账号的模型接入 DSH，并在侧栏显示 Trae 积分余额。"
+    "description": "把本机 Trae 账号的模型接入 DSH，并在插件页面查看 Trae 积分与模型信息。"
   }
 }

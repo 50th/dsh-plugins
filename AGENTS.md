@@ -101,8 +101,8 @@ pnpm --filter @local/session-cleaner build
       │  ├─ upstream.ts         # Trae 网关/控制台 HTTP
       │  ├─ catalog.ts          # 模型目录
       │  ├─ adapter.ts          # dsh-llm 适配器
-      │  ├─ status.ts           # 积分摘要与来源校验
-      │  └─ client/index.ts     # 侧栏积分徽标
+      │  ├─ status.ts           # 积分/模型摘要与来源校验
+      │  └─ client/index.ts     # 侧栏「Trae」入口与积分、模型面板
       ├─ test/
       ├─ locale/
       └─ icon.svg

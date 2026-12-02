@@ -8,7 +8,7 @@
 | 插件 | 位置 | 说明 |
 |---|---|---|
 | `@local/session-cleaner` | `packages/session-cleaner` | 会话右键删除、级联子会话、回收站、会话管理面板 |
-| `@local/trae-provider` | `packages/trae-provider` | 把本机 Trae 账号的模型接入 DSH，并在侧栏显示积分余额 |
+| `@local/trae-provider` | `packages/trae-provider` | 把本机 Trae 账号的模型接入 DSH，并提供积分与模型信息面板 |
 
 ## 运行环境
 
