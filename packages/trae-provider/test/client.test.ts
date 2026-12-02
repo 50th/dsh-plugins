@@ -82,21 +82,30 @@ test('trae-provider client half', () => {
   assert.ok(dictionaries.traeProvider?.zh, 'zh dictionary registered')
   assert.ok(dictionaries.traeProvider?.en, 'en dictionary registered')
 
-  assert.equal(registrations.length, 1)
+  // 不再注册侧栏底部徽标，改为「会话管理」同级的侧栏入口 + 主面板。
+  assert.equal(registrations.length, 2)
   const entry = registrations[0]!
-  assert.equal(entry.options.name, 'sidebar.footer.action')
+  assert.equal(entry.options.name, 'sidebar.panellist')
   assert.equal(entry.options.id, 'trae-provider')
-  assert.equal(entry.options.order, 5)
-  assert.equal(entry.options.label, 'Trae 积分')
+  assert.equal(entry.options.order, 61)
+  assert.equal(typeof entry.options.label, 'function')
+  assert.equal((entry.options.label as () => string)(), 'Trae')
 
-  const render = entry.component as unknown as (props: { wide?: boolean }) => unknown
+  const panel = registrations[1]!
+  assert.equal(panel.options.name, 'main')
+  assert.equal(panel.options.key, 'trae-provider')
+
+  const render = panel.component as unknown as () => unknown
 
   active = 'zh'
-  let texts = collectText(render({ wide: true }))
-  assert.ok(texts.includes('Trae'), '宽模式应显示 Trae 名称')
-  assert.ok(texts.includes('读取中'), '初始状态应显示中文读取中')
+  let texts = collectText(render())
+  assert.ok(texts.includes('Trae'), '面板标题应显示 Trae')
+  assert.ok(texts.includes('积分'), '应包含积分区块')
+  assert.ok(texts.includes('模型'), '应包含模型区块')
+  assert.ok(texts.includes('读取中…'), '初始状态应显示中文读取中')
 
   active = 'en'
-  texts = collectText(render({ wide: true }))
-  assert.ok(texts.includes('Loading'), '语言切换后应显示英文 Loading')
+  texts = collectText(render())
+  assert.ok(texts.includes('Credits'), '语言切换后应显示英文 Credits')
+  assert.ok(texts.includes('Models'), '语言切换后应显示英文 Models')
 })

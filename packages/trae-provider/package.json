@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "把本机 Trae 账号的模型接入 DSH，并在侧栏显示 Trae 积分余额。",
+  "description": "把本机 Trae 账号的模型接入 DSH，并提供积分与模型信息面板。",
   "engines": {
     "dsh": ">=0.1.5-rc.3 <0.3.0-0"
   },
@@ -35,7 +35,9 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-locale"
       ]
     }
   }
