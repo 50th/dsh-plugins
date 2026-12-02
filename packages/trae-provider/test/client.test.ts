@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type * as ReactTypes from 'react'
+import type { ClientContext, PluginReact } from '../src/client/index.ts'
+import { createPlugin } from '../src/client/index.ts'
+
+const fakeReact = {
+  Fragment: 'Fragment',
+  createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
+  useState: (initial: unknown) => {
+    const value = typeof initial === 'function' ? (initial as () => unknown)() : initial
+    return [value, () => {}]
+  },
+  useCallback: (fn: unknown) => fn,
+  useEffect: () => {},
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
+} as unknown as PluginReact
+
+function collectText(node: unknown, out: string[] = []): string[] {
+  if (node === null || node === undefined || typeof node === 'boolean') return out
+  if (typeof node === 'string' || typeof node === 'number') {
+    out.push(String(node))
+    return out
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) collectText(child, out)
+    return out
+  }
+  if (typeof node === 'object' && 'children' in node) {
+    for (const child of (node as { children: unknown[] }).children) collectText(child, out)
+  }
+  return out
+}
+
+test('trae-provider client half', () => {
+  let active: 'zh' | 'en' = 'zh'
+  const dictionaries: Record<string, Record<string, Record<string, string>>> = {}
+
+  const locale = {
+    register(namespace: string, dicts: Record<string, Record<string, string>>) {
+      dictionaries[namespace] = dicts
+      return () => {}
+    },
+    bind(namespace: string) {
+      return (key: string, params?: Record<string, unknown>) => {
+        const dict = dictionaries[namespace]?.[active] ?? dictionaries[namespace]?.en
+        let value = dict?.[key] ?? key
+        if (params !== undefined) {
+          value = value.replace(/\{(\w+)\}/g, (match, name: string) =>
+            name in params ? String(params[name]) : match,
+          )
+        }
+        return value
+      }
+    },
+    getSnapshot: () => ({ active }),
+    subscribe: () => () => {},
+  }
+
+  interface Registration {
+    options: Record<string, unknown>
+    component: ReactTypes.ComponentType<Record<string, unknown>>
+  }
+  const registrations: Registration[] = []
+
+  const ctx = {
+    locale,
+    effect: (callback: () => void | (() => void)) => callback(),
+    slots: {
+      inject: (_name: string, callback: () => void | (() => void)) => callback(),
+      register: (options: Record<string, unknown>, component: ReactTypes.ComponentType<any>) => {
+        registrations.push({ options, component })
+        return () => {}
+      },
+    },
+  } as unknown as ClientContext
+
+  const plugin = createPlugin(fakeReact)
+  assert.deepEqual(plugin.inject, ['slots', 'locale'])
+  plugin.apply(ctx)
+
+  assert.ok(dictionaries.traeProvider?.zh, 'zh dictionary registered')
+  assert.ok(dictionaries.traeProvider?.en, 'en dictionary registered')
+
+  assert.equal(registrations.length, 1)
+  const entry = registrations[0]!
+  assert.equal(entry.options.name, 'sidebar.footer.action')
+  assert.equal(entry.options.id, 'trae-provider')
+  assert.equal(entry.options.order, 5)
+  assert.equal(entry.options.label, 'Trae 积分')
+
+  const render = entry.component as unknown as (props: { wide?: boolean }) => unknown
+
+  active = 'zh'
+  let texts = collectText(render({ wide: true }))
+  assert.ok(texts.includes('Trae'), '宽模式应显示 Trae 名称')
+  assert.ok(texts.includes('读取中'), '初始状态应显示中文读取中')
+
+  active = 'en'
+  texts = collectText(render({ wide: true }))
+  assert.ok(texts.includes('Loading'), '语言切换后应显示英文 Loading')
+})

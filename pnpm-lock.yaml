@@ -32,6 +32,8 @@ importers:
 
   packages/session-cleaner: {}
 
+  packages/trae-provider: {}
+
 packages:
 
   '@deepseek-ai/cordis@4.1.0':

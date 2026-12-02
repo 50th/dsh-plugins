@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { buildBody, createTraeAdapter, type StreamChunk } from '../src/adapter.ts'
+
+type ChatFn = (body: unknown, signal?: AbortSignal) => Promise<Response>
+
+function responseFrom(chunks: string[]): Response {
+  const body = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
+      controller.close()
+    },
+  })
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+}
+
+const catalog = {
+  find: () => undefined,
+  capacity: () => ({ contextWindow: 200_000, maxTokens: 8_192 }),
+  list: () => [],
+}
+
+function adapterWith(chat: ChatFn) {
+  return createTraeAdapter({
+    upstream: { chat } as never,
+    catalog: catalog as never,
+  })
+}
+
+async function collect(chunks: string[]): Promise<StreamChunk[]> {
+  const adapter = adapterWith(async () => responseFrom(chunks))
+  const out: StreamChunk[] = []
+  for await (const chunk of adapter.stream({ model: 'test-model' })) out.push(chunk)
+  return out
+}
+
+test('SSE parser accepts LF and CRLF frames', async () => {
+  const lf = await collect([
+    'event: output\ndata: {"response":"hi"}\n\nevent: done\ndata: {"finish_reason":"stop"}\n\n',
+  ])
+  assert.ok(lf.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'hi'))
+  assert.equal(lf.at(-1)?.type, 'finish')
+
+  const crlf = await collect([
+    'event: output\r\ndata: {"response":"hi"}\r\n\r\nevent: done\r\ndata: {"finish_reason":"stop"}\r\n\r\n',
+  ])
+  assert.ok(crlf.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'hi'))
+  assert.equal(crlf.at(-1)?.type, 'finish')
+})
+
+test('SSE parser survives a CRLF split across chunks', async () => {
+  const chunks = await collect([
+    'event: output\r\ndata: {"response":"hi"}\r',
+    '\n\r\nevent: done\r\ndata: {"finish_reason":"stop"}\r\n\r\n',
+  ])
+  assert.ok(chunks.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'hi'))
+})
+
+test('stream rejects stop sequences instead of silently dropping them', () => {
+  assert.throws(
+    () => buildBody({ model: 'test-model', stop: ['END'] }),
+    (error: unknown) => (error as { code?: string }).code === 'UNSUPPORTED_OPTION',
+  )
+})
+
+test('tool-only assistant messages omit the empty text block', () => {
+  const body = buildBody({
+    model: 'test-model',
+    messages: [
+      { role: 'assistant', content: [{ type: 'tool-call', id: 'c1', name: 'read', arguments: '{}' }] },
+    ],
+  })
+  const messages = body.messages as Array<Record<string, unknown>>
+  assert.equal(messages[0]?.role, 'assistant')
+  assert.equal('content' in (messages[0] ?? {}), false)
+  assert.ok(Array.isArray(messages[0]?.tool_calls))
+})
+
+test('DSH tool-result messages are forwarded with their tool_call_id', () => {
+  const body = buildBody({
+    model: 'test-model',
+    messages: [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: '需要读取文件' },
+          { type: 'tool-call', id: 'c1', name: 'read', arguments: '{"file_path":"a.txt"}' },
+        ],
+      },
+      {
+        role: 'tool',
+        source: { kind: 'tool', callId: 'c1' },
+        toolCallId: 'c1',
+        isError: false,
+        content: [{ type: 'text', text: 'file content' }],
+      },
+    ],
+  })
+  const messages = body.messages as Array<Record<string, unknown>>
+  assert.equal(messages[0]?.role, 'assistant')
+  assert.deepEqual(messages[1], {
+    role: 'tool',
+    tool_call_id: 'c1',
+    content: [{ type: 'text', text: 'file content' }],
+  })
+})
+
+test('parallel tool calls keep every tool result', () => {
+  const body = buildBody({
+    model: 'test-model',
+    messages: [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', id: 'c1', name: 'read', arguments: '{"file_path":"a.txt"}' },
+          { type: 'tool-call', id: 'c2', name: 'read', arguments: '{"file_path":"b.txt"}' },
+        ],
+      },
+      { role: 'tool', source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', content: [{ type: 'text', text: 'A' }] },
+      { role: 'tool', source: { kind: 'tool', callId: 'c2' }, toolCallId: 'c2', content: [{ type: 'text', text: 'B' }] },
+    ],
+  })
+  const messages = body.messages as Array<Record<string, unknown>>
+  assert.equal(messages.length, 3)
+  assert.equal(messages[1]?.tool_call_id, 'c1')
+  assert.equal(messages[2]?.tool_call_id, 'c2')
+})
+
+test('block indexes follow first appearance', async () => {
+  const chunks = await collect([
+    'event: output\ndata: {"tool_calls":[{"index":0,"id":"c1","function_call":{"name":"read","arguments":"{}"}}]}\n\n',
+    'event: done\ndata: {"finish_reason":"stop"}\n\n',
+  ])
+  const start = chunks.find((chunk) => chunk.type === 'block-start')
+  assert.deepEqual(start, { type: 'block-start', index: 0, blockType: 'tool-call' })
+  const end = chunks.find((chunk) => chunk.type === 'finish')
+  assert.deepEqual(end, { type: 'finish', reason: { kind: 'tool-calls' } })
+})
+
+test('empty completions end with a retryable error finish', async () => {
+  const chunks = await collect(['event: done\ndata: {"finish_reason":"stop"}\n\n'])
+  const last = chunks.at(-1)
+  assert.equal(last?.type, 'finish')
+  assert.equal(last?.type === 'finish' ? last.reason.kind : undefined, 'error')
+  assert.equal(
+    last?.type === 'finish' && last.reason.kind === 'error' ? last.reason.failure.code : undefined,
+    'EMPTY_RESPONSE',
+  )
+})

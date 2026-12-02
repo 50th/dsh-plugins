@@ -8,7 +8,7 @@
 | 插件 | 位置 | 说明 |
 |---|---|---|
 | `@local/session-cleaner` | `packages/session-cleaner` | 会话右键删除、级联子会话、回收站、会话管理面板 |
-| `@local/trae-credits` | `~/.dsh/plugins/trae-credits` | Trae 账号模型与积分接入；**不在本仓库**，由外部维护 |
+| `@local/trae-provider` | `packages/trae-provider` | 把本机 Trae 账号的模型接入 DSH，并在侧栏显示积分余额 |
 
 ## 运行环境
 
@@ -63,6 +63,8 @@ dsh-plugins/
       README.md
       index.js              # 构建产物（git 忽略）
       client.js             # 构建产物（git 忽略）
+    trae-provider/
+      # 结构同上；src/ 还包含 auth / upstream / catalog / adapter / status
 ```
 
 ## 安装到 Desktop
@@ -247,4 +249,4 @@ dsh-plugins/
 - Desktop profile 未启用 HMR，宿主代码变更必须重启。
 - 构建产物不提交，克隆后必须先构建。
 - `session-cleaner` 依赖 DSH 内部磁盘布局，DSH 升级后可能需要适配。
-- `trae-credits` 源码不在本仓库，工作区脚本不会构建它。
+- `trae-provider` 依赖 Trae 未公开的客户端接口，Trae 升级后协议可能变化。

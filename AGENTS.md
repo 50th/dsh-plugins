@@ -6,8 +6,11 @@
 
 - 仓库：DSH Desktop 插件工作区，pnpm workspace + TypeScript
 - 根目录：仓库根目录（不要在文档中写入带用户名的绝对路径）
-- 当前插件：`packages/session-cleaner`（`@local/session-cleaner`）
-- 外部插件：`~/.dsh/plugins/trae-credits`，源码不在本仓库，除非用户明确要求，否则不要修改
+- 当前插件：
+  - `packages/session-cleaner`（`@local/session-cleaner`）
+  - `packages/trae-provider`（`@local/trae-provider`，把本机 Trae 账号的模型接入 DSH）
+- 历史外部副本：`~/.dsh/plugins/trae-credits` 已迁入 `packages/trae-provider`，
+  仅在用户明确要求时才修改该外部目录
 - 目标运行时：DSH Desktop `0.2.2-rc.5`（Electron 自带 dsh runtime）
 
 ## 硬性约束
@@ -88,6 +91,18 @@ pnpm --filter @local/session-cleaner build
       ├─ src/
       │  ├─ index.ts            # 宿主半
       │  └─ client/index.ts     # 浏览器半
+      ├─ test/
+      ├─ locale/
+      └─ icon.svg
+   └─ trae-provider/
+      ├─ src/
+      │  ├─ index.ts            # 宿主半：注册 trae provider + 状态路由
+      │  ├─ auth.ts             # 本机 Trae 登录态发现与续期
+      │  ├─ upstream.ts         # Trae 网关/控制台 HTTP
+      │  ├─ catalog.ts          # 模型目录
+      │  ├─ adapter.ts          # dsh-llm 适配器
+      │  ├─ status.ts           # 积分摘要与来源校验
+      │  └─ client/index.ts     # 侧栏积分徽标
       ├─ test/
       ├─ locale/
       └─ icon.svg

@@ -1,0 +1,42 @@
+{
+  "name": "@local/trae-provider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "把本机 Trae 账号的模型接入 DSH，并在侧栏显示 Trae 积分余额。",
+  "engines": {
+    "dsh": ">=0.1.5-rc.3 <0.3.0-0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-plugin.mjs",
+    "check": "tsc -p tsconfig.json",
+    "test": "node ../../scripts/build-plugin.mjs && node --import tsx --test test/*.test.ts",
+    "clean": "node ../../scripts/clean-plugin.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}
