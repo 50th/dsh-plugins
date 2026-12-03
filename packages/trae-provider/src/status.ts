@@ -25,7 +25,18 @@ export interface CreditSummary {
   total: number
   consumed: number
   remaining: number
+  /** 当天使用积分：累计已用减去当天首次读取时的基线；上游不提供当日字段。 */
+  consumedToday: number
   packs: CreditPack[]
+}
+
+/** 本地时区的当天标识（YYYY-MM-DD），用于重置当天基线。 */
+function localDay(now: number = Date.now()): string {
+  const d = new Date(now)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 function amount(value: unknown): number {
@@ -63,9 +74,10 @@ function creditPack(entry: unknown): CreditPack {
 /**
  * 把控制台权益载荷归一成徽标使用的形状。
  * @param payload `user_current_entitlement_list` 载荷。
+ * @param [baselineConsumed] 当天首次读取时的累计已用；省略时不计算当天用量。
  * @returns 积分摘要。
  */
-export function summarizeCredits(payload: unknown): CreditSummary {
+export function summarizeCredits(payload: unknown, baselineConsumed?: number): CreditSummary {
   const record = payload as
     | {
         usage_summary?: { total_amount?: unknown; consumed_amount?: unknown }
@@ -78,10 +90,15 @@ export function summarizeCredits(payload: unknown): CreditSummary {
   const packs = Array.isArray(record?.user_entitlement_pack_list)
     ? record.user_entitlement_pack_list.map(creditPack)
     : []
+  const consumedToday =
+    typeof baselineConsumed === 'number' && Number.isFinite(baselineConsumed)
+      ? Math.max(0, consumed - baselineConsumed)
+      : 0
   return {
     total,
     consumed,
     remaining: Math.max(0, total - consumed),
+    consumedToday,
     packs,
   }
 }
@@ -116,6 +133,10 @@ export class CreditStatus {
   private cache?: StatusDocument
   private cachedAt = 0
   private lastForcedAt = 0
+  /** 当天基线对应的本地日期；跨天后重置。 */
+  private dayKey = ''
+  /** 当天首次成功读取时的累计已用，作为当天用量的减数。 */
+  private dayBaseline = 0
 
   /**
    * @param deps 运行时服务。
@@ -166,6 +187,13 @@ export class CreditStatus {
     try {
       const payload = await this.upstream.entitlement()
       const credits = summarizeCredits(payload)
+      // 当天用量：上游只给累计已用，用当天首次成功读取的累计值作基线取差。
+      const today = localDay()
+      if (today !== this.dayKey) {
+        this.dayKey = today
+        this.dayBaseline = credits.consumed
+      }
+      credits.consumedToday = Math.max(0, credits.consumed - this.dayBaseline)
       const status: StatusDocument = {
         ...base,
         credits,

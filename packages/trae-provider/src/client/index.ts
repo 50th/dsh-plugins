@@ -53,6 +53,7 @@ interface CreditSummary {
   total: number
   consumed: number
   remaining: number
+  consumedToday: number
   packs: CreditPack[]
 }
 
@@ -100,8 +101,10 @@ const zh = {
   signedOutHint: '请先登录 Trae CN 桌面端，登录后点击「刷新」。',
   credits: '积分',
   remaining: '剩余积分',
+  remainingValue: '剩余 {value}',
   total: '总额度',
   consumed: '已用',
+  usedToday: '当天使用',
   usage: '{used} / {total}',
   packs: '积分包',
   packName: '名称',
@@ -133,8 +136,10 @@ const en: Record<keyof typeof zh, string> = {
   signedOutHint: 'Sign in to the Trae desktop app, then click Refresh.',
   credits: 'Credits',
   remaining: 'Remaining',
+  remainingValue: 'Remaining {value}',
   total: 'Total',
   consumed: 'Used',
+  usedToday: 'Used today',
   usage: '{used} / {total}',
   packs: 'Credit packs',
   packName: 'Name',
@@ -241,12 +246,59 @@ export function createPlugin(React: PluginReact): {
     return h('span', { className: 'tp-icon', style: { width: size, height: size } }, h(Mark, { size }))
   }
 
+  /** 折叠卡片的展开/收起指示：收起时朝右，展开时旋转 90° 朝下。 */
+  function Chevron(props: { open: boolean }): ReactTypes.ReactElement {
+    return h(
+      'svg',
+      { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true, className: 'tp-chevron' },
+      h('path', {
+        d: 'M6 4l4 4-4 4',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': 1.6,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      }),
+    ) as ReactTypes.ReactElement
+  }
+
+  /** 可折叠卡片：点击头部切换内容显隐。 */
+  function Card(props: {
+    open: boolean
+    onToggle: () => void
+    title: ReactTypes.ReactNode
+    extra?: ReactTypes.ReactNode
+    children: ReactTypes.ReactNode
+  }): ReactTypes.ReactElement {
+    return h(
+      'section',
+      { className: 'tp-card' },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'tp-card-head',
+          onClick: props.onToggle,
+          'aria-expanded': String(props.open),
+        },
+        h('h2', { className: 'tp-card-title' }, props.title),
+        props.extra ?? null,
+        Chevron({ open: props.open }),
+      ),
+      props.open ? h('div', { className: 'tp-card-body' }, props.children) : null,
+    )
+  }
+
   /** 主面板。 */
   function createStatusPanel(): () => ReactTypes.ReactElement {
     return function TraePanel() {
       // 语言切换后重新渲染：t 读取当前 locale 快照。
       useObservable(locale)
       const [state, setState] = React.useState<PanelState>({ phase: 'loading', busy: false })
+      const [collapsed, setCollapsed] = React.useState<{ credits: boolean; models: boolean }>({
+        credits: true,
+        models: true,
+      })
 
       const load = React.useCallback(
         async (force: boolean): Promise<void> => {
@@ -358,17 +410,18 @@ export function createPlugin(React: PluginReact): {
       }
 
       function creditsCard(): ReactTypes.ReactElement {
-        return h(
-          'section',
-          { className: 'tp-card' },
-          h(
-            'div',
-            { className: 'tp-card-head' },
-            h('h2', { className: 'tp-card-title' }, t('credits')),
-            credits === undefined
-              ? null
-              : h('span', { className: 'tp-muted' }, t('usage', { used: format(credits.consumed), total: format(credits.total) })),
-          ),
+        // 数据未就绪时强制展开，保证加载/空态提示可见。
+        const open = credits === undefined ? true : !collapsed.credits
+        // 折叠态标题行直接显示剩余积分，展开后才看明细。
+        const extra =
+          credits === undefined
+            ? null
+            : h(
+                'span',
+                { className: 'tp-muted' },
+                t('remainingValue', { value: format(credits.remaining) }),
+              )
+        const body =
           credits === undefined
             ? h('div', { className: 'tp-empty' }, state.phase === 'loading' ? t('loading') : t('empty'))
             : h(
@@ -388,6 +441,7 @@ export function createPlugin(React: PluginReact): {
                     { className: 'tp-stats' },
                     stat(t('total'), format(credits.total)),
                     stat(t('consumed'), format(credits.consumed)),
+                    stat(t('usedToday'), format(credits.consumedToday)),
                   ),
                 ),
                 progressBar(credits),
@@ -395,20 +449,20 @@ export function createPlugin(React: PluginReact): {
                 credits.packs.length > 0
                   ? packsTable(credits.packs)
                   : h('div', { className: 'tp-muted tp-pack-empty' }, t('noPacks')),
-              ),
-        )
+              )
+        return Card({
+          open,
+          onToggle: () => setCollapsed((prev) => ({ ...prev, credits: !prev.credits })),
+          title: t('credits'),
+          extra,
+          children: body,
+        })
       }
 
       function modelsCard(): ReactTypes.ReactElement {
-        return h(
-          'section',
-          { className: 'tp-card' },
-          h(
-            'div',
-            { className: 'tp-card-head' },
-            h('h2', { className: 'tp-card-title' }, t('models')),
-            h('span', { className: 'tp-muted' }, t('modelCount', { n: models.length })),
-          ),
+        const open = !collapsed.models
+        const extra = h('span', { className: 'tp-muted' }, t('modelCount', { n: models.length }))
+        const body =
           models.length === 0
             ? h('div', { className: 'tp-empty' }, t('empty'))
             : h(
@@ -439,8 +493,14 @@ export function createPlugin(React: PluginReact): {
                     ),
                   ),
                 ),
-              ),
-        )
+              )
+        return Card({
+          open,
+          onToggle: () => setCollapsed((prev) => ({ ...prev, models: !prev.models })),
+          title: t('models'),
+          extra,
+          children: body,
+        })
       }
 
       return h(
@@ -562,8 +622,12 @@ const CSS = `
 .tp-notice { color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); }
 .tp-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 28px; }
 .tp-card { padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; }
-.tp-card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.tp-card-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tp-card-head:hover .tp-card-title { text-decoration: underline; }
 .tp-card-title { margin: 0; font-size: 13px; font-weight: 600; }
+.tp-card-body { margin-top: 12px; }
+.tp-chevron { margin-left: auto; flex: 0 0 auto; color: var(--dsw-alias-label-secondary); transition: transform 160ms ease; }
+.tp-card-head[aria-expanded="true"] .tp-chevron { transform: rotate(90deg); }
 .tp-muted { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .tp-empty { padding: 18px 4px; text-align: center; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .tp-credits { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
@@ -595,5 +659,5 @@ const CSS = `
 .tp-chip-strong { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
 .tp-signed-out { text-align: center; }
 .tp-signed-out-title { margin-bottom: 6px; font-size: 14px; font-weight: 600; }
-.tp-foot { display: flex; flex-wrap: wrap; gap: 14px; padding: 0 20px 16px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.tp-foot { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 20px 16px; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 11px; color: var(--dsw-alias-label-secondary); }
 `

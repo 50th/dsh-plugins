@@ -103,6 +103,9 @@ test('trae-provider client half', () => {
   assert.ok(texts.includes('积分'), '应包含积分区块')
   assert.ok(texts.includes('模型'), '应包含模型区块')
   assert.ok(texts.includes('读取中…'), '初始状态应显示中文读取中')
+  // 积分/模型卡片默认折叠：数据未就绪时积分强制展开（显示读取中），
+  // 但模型卡片收起，因此空态文案不应出现。
+  assert.ok(!texts.includes('暂无数据'), '模型卡片默认折叠，不应渲染空态内容')
 
   active = 'en'
   texts = collectText(render())

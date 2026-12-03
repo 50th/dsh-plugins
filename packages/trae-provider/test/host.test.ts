@@ -147,7 +147,20 @@ test('trae-provider host half', async () => {
     assert.equal(summary.total, 1000)
     assert.equal(summary.consumed, 250)
     assert.equal(summary.remaining, 750)
+    assert.equal(summary.consumedToday, 0, '未传基线时当天用量为 0')
     assert.equal(summary.packs[0]?.name, '月度包')
+
+    // 当天使用 = 累计已用 - 当天首次读取基线；不会为负。
+    const withBaseline = summarizeCredits(
+      { usage_summary: { total_amount: 1000, consumed_amount: 280 } },
+      250,
+    )
+    assert.equal(withBaseline.consumedToday, 30)
+    const belowBaseline = summarizeCredits(
+      { usage_summary: { total_amount: 1000, consumed_amount: 240 } },
+      250,
+    )
+    assert.equal(belowBaseline.consumedToday, 0, '累计低于基线时当天用量不为负')
 
     const call = async (method: string, url: string, headers?: Record<string, string>) => {
       const { res, result } = makeRes()
@@ -253,4 +266,45 @@ test('credit failures are cached and forced refresh is throttled', async () => {
   const throttled = await status.read(true)
   assert.equal(calls, 1, '5 秒内的强制刷新应被降级为缓存读取')
   assert.equal(throttled.error, 'boom')
+})
+
+test('consumedToday tracks usage since the first read of the day', async () => {
+  let consumed = 100
+  const auth = {
+    async current() {
+      return { token: 'tok', account: { username: 'tester' } }
+    },
+    async ensureFresh() {
+      return { token: 'tok' }
+    },
+    invalidate() {},
+  }
+  const upstream = {
+    async entitlement() {
+      return { usage_summary: { total_amount: 1000, consumed_amount: consumed } }
+    },
+  }
+  const status = new CreditStatus({
+    auth: auth as unknown as TraeAuth,
+    upstream: upstream as unknown as import('../src/upstream.ts').TraeUpstream,
+    models: () => [],
+  })
+
+  // 用可控时钟绕过 60s 缓存与 5s 强制刷新限频。
+  let now = Date.now()
+  const realNow = Date.now
+  Date.now = () => now
+  try {
+    const first = await status.read(true)
+    assert.equal((first.credits as { consumedToday?: number })?.consumedToday, 0, '当天首次读取基线，用量为 0')
+
+    consumed = 137
+    now += 10_000
+    const second = await status.read(true)
+    const credits = second.credits as { consumedToday?: number; consumed?: number }
+    assert.equal(credits.consumed, 137)
+    assert.equal(credits.consumedToday, 37, '当天使用 = 累计已用 - 当天基线')
+  } finally {
+    Date.now = realNow
+  }
 })
