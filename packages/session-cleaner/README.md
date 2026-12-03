@@ -16,9 +16,13 @@ DSH Desktop 插件：在会话右键菜单删除会话（连带子代理子会�
 
 ```text
 packages/session-cleaner/
-  package.json          # 插件清单：dsh.bundle.patch / dsh.client / engines.dsh / exports
+  package.json          # 插件清单 + 完整 devDependencies（自包含，可单独拷出构建）
   cordis.patch.yml      # 插入 Loader 行：id、包名、config
-  tsconfig.json
+  tsconfig.json         # extends ./tsconfig.base.json
+  tsconfig.base.json
+  scripts/
+    build-plugin.mjs    # 宿主 ESM + 客户端单文件 bundle
+    clean-plugin.mjs
   src/
     index.ts            # 宿主半：HTTP 接口 + 文件系统操作
     client/
@@ -33,14 +37,19 @@ packages/session-cleaner/
 
 ## 构建
 
-仓库根目录使用 pnpm workspace：
+本插件自包含构建脚本与依赖声明，既可在仓库根目录统一构建，也可单独构建：
 
 ```powershell
+# 方式一：仓库根（pnpm workspace 一键构建全部插件）
+pnpm install
+pnpm build
+
+# 方式二：仅本目录（把此目录单独拷到任意位置也适用）
 pnpm install
 pnpm build
 ```
 
-构建脚本 `scripts/build-plugin.mjs` 会：
+构建脚本 `./scripts/build-plugin.mjs` 会：
 
 - 把 `src/index.ts` 打成 ESM `index.js`（宿主半）
 - 把 `src/client/index.ts` 打成单文件 `client.js`，并包装成 DSH 的
@@ -106,12 +115,16 @@ Desktop profile（`~/.dsh/profiles/desktop`）由 Electron 应用独占管理，
 
 ## 开发
 
+在仓库根目录（workspace）下：
+
 ```powershell
 pnpm install
 pnpm --filter @local/session-cleaner check
 pnpm --filter @local/session-cleaner test
 pnpm --filter @local/session-cleaner build
 ```
+
+若把本目录单独拷出，去掉 `--filter` 直接在本目录执行 `pnpm check / pnpm test / pnpm build` 即可。
 
 - 修改宿主半 `src/index.ts`：构建后重启 Desktop。
 - 修改浏览器半 `src/client/index.ts`：构建后重启 Desktop 或刷新页面（客户端 bundle 在页面加载时注册）。

@@ -77,17 +77,17 @@ pnpm --filter @local/session-cleaner build
 
 ```text
 .
-├─ package.json                 # 工作区脚本与共享 devDeps
+├─ package.json                 # 工作区聚合：仅 pnpm -r 脚本，无自身依赖
 ├─ pnpm-workspace.yaml          # packages/*
-├─ tsconfig.base.json
-├─ scripts/
-│  ├─ build-plugin.mjs          # 宿主 ESM + 客户端单文件 bundle
-│  └─ clean-plugin.mjs
 └─ packages/
-   └─ session-cleaner/
-      ├─ package.json
+   └─ session-cleaner/          # 每个插件自包含：可单独拷出独立 install / build
+      ├─ package.json           # 含完整 devDependencies
       ├─ cordis.patch.yml
-      ├─ tsconfig.json
+      ├─ tsconfig.json          # extends ./tsconfig.base.json
+      ├─ tsconfig.base.json
+      ├─ scripts/
+      │  ├─ build-plugin.mjs    # 宿主 ESM + 客户端单文件 bundle
+      │  └─ clean-plugin.mjs
       ├─ src/
       │  ├─ index.ts            # 宿主半
       │  └─ client/index.ts     # 浏览器半
@@ -107,6 +107,10 @@ pnpm --filter @local/session-cleaner build
       ├─ locale/
       └─ icon.svg
 ```
+
+每个插件是自包含的：构建脚本 `scripts/`、`tsconfig.base.json` 与 `devDependencies` 都在
+插件目录内。把 `packages/<plugin>` 单独拷到任意位置，执行 `pnpm install && pnpm build`
+即可独立构建。
 
 ## 插件契约
 

@@ -1,7 +1,9 @@
 # DSH Desktop 插件工作区
 
 面向 DeepSeek Harness Desktop 的本地插件集合，使用 pnpm workspace + TypeScript 管理。
-每个插件同时包含宿主半（Node ESM）与浏览器半（DSH Client Module）。
+每个插件同时包含宿主半（Node ESM）与浏览器半（DSH Client Module），且各自自包含
+（自带 `scripts/`、`tsconfig.base.json` 与完整 `devDependencies`），单独拷出一个插件目录
+也能独立 `pnpm install && pnpm build`。
 
 ## 插件
 
@@ -35,25 +37,25 @@ pnpm test
 
 ### 构建产物
 
-`packages/*/index.js`、`packages/*/client.js` 由 `scripts/build-plugin.mjs` 生成，已加入 `.gitignore`。
-新克隆或执行 `pnpm clean` 后，必须先构建，否则 Desktop 无法加载插件。
+`packages/*/index.js`、`packages/*/client.js` 由各插件自带的 `scripts/build-plugin.mjs` 生成，
+已加入 `.gitignore`。新克隆或执行 `pnpm clean` 后，必须先构建，否则 Desktop 无法加载插件。
 
 ## 目录结构
 
 ```text
 dsh-plugins/
-  package.json              # 工作区脚本与共享 devDependencies
+  package.json              # 工作区聚合：仅 pnpm -r 脚本，无自身依赖
   pnpm-workspace.yaml       # packages/*
   pnpm-lock.yaml
-  tsconfig.base.json        # 共享 TypeScript 配置
-  scripts/
-    build-plugin.mjs        # 宿主 ESM + 客户端单文件 bundle
-    clean-plugin.mjs
   packages/
-    session-cleaner/
-      package.json          # dsh.bundle / dsh.client / engines.dsh / exports
+    session-cleaner/        # 自包含：可单独拷出独立 install / build
+      package.json          # dsh.bundle / dsh.client / engines.dsh / exports + devDependencies
       cordis.patch.yml      # Loader 插入行
-      tsconfig.json
+      tsconfig.json         # extends ./tsconfig.base.json
+      tsconfig.base.json
+      scripts/
+        build-plugin.mjs    # 宿主 ESM + 客户端单文件 bundle
+        clean-plugin.mjs
       src/
         index.ts            # 宿主半
         client/index.ts     # 浏览器半：导出 createPlugin(React)
@@ -66,6 +68,10 @@ dsh-plugins/
     trae-provider/
       # 结构同上；src/ 还包含 auth / upstream / catalog / adapter / status
 ```
+
+> 每个插件是自包含的：`scripts/`、`tsconfig.base.json` 和构建工具 `devDependencies` 都在
+> 插件目录内。把 `packages/<plugin>` 单独拷贝到任意位置，执行 `pnpm install && pnpm build`
+> 即可独立构建出 `index.js` / `client.js`，供 Desktop 加载。
 
 ## 安装到 Desktop
 
@@ -187,13 +193,17 @@ dsh-plugins/
 
 ## 新增插件
 
-1. 复制 `packages/session-cleaner` 作为起点，或手动创建：
+1. 复制 `packages/session-cleaner` 作为起点（推荐，已含自包含脚手架），或手动创建：
 
    ```text
    packages/<plugin>/
-     package.json
+     package.json        # 必须声明完整 devDependencies（esbuild / typescript / tsx / 类型包）
      cordis.patch.yml
-     tsconfig.json
+     tsconfig.json       # extends ./tsconfig.base.json
+     tsconfig.base.json
+     scripts/
+       build-plugin.mjs  # 从现有插件复制，基于 process.cwd() 工作，无需改动
+       clean-plugin.mjs
      src/index.ts
      src/client/index.ts
      test/
@@ -213,6 +223,8 @@ dsh-plugins/
    ```
 
 5. 通过 Desktop 插件页添加 `packages/<plugin>` 的绝对路径并重启。
+6. 分享单个插件时，直接拷贝 `packages/<plugin>` 目录即可：它自带构建脚本与依赖声明，
+   接收方在该目录内 `pnpm install && pnpm build` 即可独立构建。
 
 ## 测试
 
