@@ -1,4 +1,4 @@
 - insert:
     - id: session-cleaner
-      name: '@local/session-cleaner'
+      name: 'dsh-session-cleaner'
       config: {}

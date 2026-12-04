@@ -65,8 +65,8 @@ Desktop profile（`~/.dsh/profiles/desktop`）由 Electron 应用独占管理，
 2. 打开 Desktop 侧栏「插件 → 添加插件」。
 3. 输入本目录绝对路径，例如 `<仓库根目录>\packages\session-cleaner`，选择「立即启用」。
 4. 确认 `~/.dsh/profiles/desktop/package.json` 已出现：
-   - `dsh.profile.bundles` 包含 `@local/session-cleaner`
-   - `dependencies` 包含 `"@local/session-cleaner": "link:..."`
+   - `dsh.profile.bundles` 包含 `dsh-session-cleaner`
+   - `dependencies` 包含 `"dsh-session-cleaner": "link:..."`
 5. **重启 Desktop**（desktop profile 未启用 HMR），已打开的页面刷新一次。
 6. 宿主日志出现 `[session-cleaner] 已挂载会话清理接口（sessions: ...）` 表示接口已挂载。
 
@@ -119,9 +119,9 @@ Desktop profile（`~/.dsh/profiles/desktop`）由 Electron 应用独占管理，
 
 ```powershell
 pnpm install
-pnpm --filter @local/session-cleaner check
-pnpm --filter @local/session-cleaner test
-pnpm --filter @local/session-cleaner build
+pnpm --filter dsh-session-cleaner check
+pnpm --filter dsh-session-cleaner test
+pnpm --filter dsh-session-cleaner build
 ```
 
 若把本目录单独拷出，去掉 `--filter` 直接在本目录执行 `pnpm check / pnpm test / pnpm build` 即可。

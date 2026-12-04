@@ -7,8 +7,8 @@
 - 仓库：DSH Desktop 插件工作区，pnpm workspace + TypeScript
 - 根目录：仓库根目录（不要在文档中写入带用户名的绝对路径）
 - 当前插件：
-  - `packages/session-cleaner`（`@local/session-cleaner`）
-  - `packages/trae-provider`（`@local/trae-provider`，把本机 Trae 账号的模型接入 DSH）
+  - `packages/session-cleaner`（`dsh-session-cleaner`）
+  - `packages/trae-provider`（`dsh-trae-provider`，把本机 Trae 账号的模型接入 DSH）
 - 历史外部副本：`~/.dsh/plugins/trae-credits` 已迁入 `packages/trae-provider`，
   仅在用户明确要求时才修改该外部目录
 - 目标运行时：DSH Desktop `0.2.2-rc.5`（Electron 自带 dsh runtime）
@@ -16,7 +16,7 @@
 ## 硬性约束
 
 1. **不要直接修改 Desktop profile**：`~/.dsh/profiles/desktop` 由 Electron 插件管理器独占管理。
-   不要手改其 `package.json`、`pnpm-lock.yaml` 或 `node_modules/@local/*` junction。
+   不要手改其 `package.json`、`pnpm-lock.yaml` 或 `node_modules/<插件名>/*` junction。
    需要重新链接插件时，让用户通过 Desktop「插件」页操作。
 2. **构建产物不入库**：`packages/*/index.js`、`packages/*/client.js` 已加入 `.gitignore`。
    修改 `src/` 后必须执行 `pnpm build`，否则 Desktop 仍加载旧产物。
@@ -61,9 +61,9 @@ pnpm check          # pnpm -r check（tsc --noEmit）
 pnpm test           # pnpm -r test（构建 + 测试）
 pnpm clean          # 删除构建产物
 
-pnpm --filter @local/session-cleaner check
-pnpm --filter @local/session-cleaner test
-pnpm --filter @local/session-cleaner build
+pnpm --filter dsh-session-cleaner check
+pnpm --filter dsh-session-cleaner test
+pnpm --filter dsh-session-cleaner build
 ```
 
 如果当前 shell 找不到 `pnpm`（本机常见），使用：
@@ -176,7 +176,7 @@ export function createPlugin(React: PluginReact): {
 2. 修改包名、`cordis.patch.yml` 的 `id`/`name`、API 前缀、locale 命名空间、图标。
 3. 实现 `src/index.ts` 与 `src/client/index.ts`。
 4. 增加 `test/host.test.ts`、`test/client.test.ts`、`test/built.test.ts`。
-5. 执行 `pnpm --filter @local/<plugin> check`、`test`、`pnpm build`。
+5. 执行 `pnpm --filter dsh-<plugin> check`、`test`、`pnpm build`。
 6. 让用户通过 Desktop「插件」页添加 `packages/<plugin>` 的绝对路径并重启。
 
 ## 测试要求

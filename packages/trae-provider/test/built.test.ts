@@ -30,7 +30,7 @@ test('built artifacts keep the DSH loader contract', async () => {
   }
   vm.runInNewContext(clientCode, context)
   assert.ok(captured, 'client.js should register a module')
-  assert.equal(captured.id, '@local/trae-provider')
+  assert.equal(captured.id, 'dsh-trae-provider')
   const plugin = captured.factory((name) => {
     assert.equal(name, 'react')
     return fakeReact

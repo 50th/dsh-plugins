@@ -9,8 +9,8 @@
 
 | 插件 | 位置 | 说明 |
 |---|---|---|
-| `@local/session-cleaner` | `packages/session-cleaner` | 会话右键删除、级联子会话、回收站、会话管理面板 |
-| `@local/trae-provider` | `packages/trae-provider` | 把本机 Trae 账号的模型接入 DSH，并提供积分与模型信息面板 |
+| `dsh-session-cleaner` | `packages/session-cleaner` | 会话右键删除、级联子会话、回收站、会话管理面板 |
+| `dsh-trae-provider` | `packages/trae-provider` | 把本机 Trae 账号的模型接入 DSH，并提供积分与模型信息面板 |
 
 ## 运行环境
 
@@ -95,14 +95,14 @@ dsh-plugins/
    ~/.dsh/profiles/desktop/package.json
    ```
 
-   - `dsh.profile.bundles` 包含 `@local/session-cleaner`
+   - `dsh.profile.bundles` 包含 `dsh-session-cleaner`
    - `dependencies` 包含 `link:<仓库根目录>/packages/session-cleaner`
 
 5. 重启 Desktop，并刷新页面。
 6. 宿主日志出现 `[session-cleaner] 已挂载会话清理接口` 表示接口已加载。
 
 > 不要直接修改 `~/.dsh/profiles/desktop` 下的 `package.json`、`pnpm-lock.yaml` 或
-> `node_modules/@local/*` junction。profile 由 Electron 插件管理器维护，直接改容易破坏状态。
+> `node_modules/<插件名>` junction。profile 由 Electron 插件管理器维护，直接改容易破坏状态。
 
 ## 插件约定
 
@@ -158,7 +158,7 @@ dsh-plugins/
 ```yaml
 - insert:
     - id: session-cleaner
-      name: '@local/session-cleaner'
+      name: 'dsh-session-cleaner'
       config: {}
 ```
 
@@ -217,8 +217,8 @@ dsh-plugins/
 4. 执行：
 
    ```powershell
-   pnpm --filter @local/<plugin> check
-   pnpm --filter @local/<plugin> test
+   pnpm --filter dsh-<plugin> check
+   pnpm --filter dsh-<plugin> test
    pnpm build
    ```
 

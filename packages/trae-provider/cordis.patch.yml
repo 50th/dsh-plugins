@@ -1,4 +1,4 @@
 - insert:
     - id: trae-provider
-      name: '@local/trae-provider'
+      name: 'dsh-trae-provider'
       config: {}
