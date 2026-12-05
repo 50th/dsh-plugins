@@ -72,7 +72,6 @@ const TEXT = {
   approval: { zh: '需要授权', en: 'Approval needed' },
   goalComplete: { zh: '目标已达成', en: 'Goal completed' },
   goalBlocked: { zh: '目标受阻', en: 'Goal blocked' },
-  sessionLabel: { zh: '会话', en: 'session' },
 } as const
 
 type Lang = 'zh' | 'en'
@@ -336,7 +335,7 @@ export function apply(ctx: Context, config: ConfigValue): void {
   }
 
   const notifyCompleteBody = (label: string): void =>
-    notify(pick('complete', lang), `${pick('sessionLabel', lang)}: ${label}`)
+    notify(pick('complete', lang), `【${label}】已完成`)
 
   // 完成通知：命中标题立即发；否则挂起等 session/title 事件到达后立刻补发，
   // 超过 titleTiming.waitMs 仍未到达则用回退标签（保证最终一定通知）。
@@ -442,9 +441,13 @@ export function apply(ctx: Context, config: ConfigValue): void {
   if (config.notifyOnApproval) {
     host.on('approval/request', ((req: ApprovalReq, next: () => Promise<unknown>) => {
       try {
+        const label = realTitle(req?.agent) || fallbackLabel(req?.agent)
         const reason = req?.displayReason?.[lang] ?? req?.displayReason?.en ?? req?.reason
-        const detail = [req?.toolName, reason].filter(Boolean).join('：')
-        notify(pick('approval', lang), detail || pick('approval', lang))
+        // 【{标题}】需要授权：【{工具名}】：{原因}；缺失段不拼多余冒号
+        const parts = [`【${label}】需要授权`]
+        if (req?.toolName) parts.push(`【${req.toolName}】`)
+        if (reason) parts.push(reason)
+        notify(pick('approval', lang), parts.join('：'))
       } catch (error) {
         warn(`[windows-notify] approval/request 处理异常: ${error instanceof Error ? error.message : String(error)}`)
       }

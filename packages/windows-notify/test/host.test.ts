@@ -146,6 +146,34 @@ test('会话完成：优先从 session 事件日志折叠 session/title，无需
     assert.ok(calls[0].body.includes('修复通知标题'), '应取最后一条 session/title: ' + calls[0].body)
     assert.ok(!calls[0].body.includes('旧标题会被覆盖'), '不应取较早的标题: ' + calls[0].body)
     assert.ok(!calls[0].body.includes('my-project'), '不应回退到工作区目录名: ' + calls[0].body)
+    assert.equal(calls[0].body, '【修复通知标题】已完成', '完成正文模板应为【{标题}】已完成: ' + calls[0].body)
+  } finally {
+    __setNotify(null)
+  }
+})
+
+test('授权：正文模板为【{标题}】需要授权：【{工具名}】：{原因}', () => {
+  const calls: CapturedCall[] = []
+  __setNotify((t, b) => calls.push({ title: t, body: b }))
+  try {
+    const a = agent('root-1', undefined, 'D:/work/my-project', [
+      { type: 'session/title', data: { title: '开发通知插件' } },
+    ])
+    const { ctx } = makeCtx()
+    apply(ctx as never, defaults())
+    ctx.emit('approval/request', {
+      agent: a,
+      toolName: 'bash',
+      reason: '执行危险命令',
+    }, () => Promise.resolve('rejected'))
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].body, '【开发通知插件】需要授权：【bash】：执行危险命令', calls[0].body)
+    // 无 toolName / 无 reason 时不拼多余冒号
+    calls.length = 0
+    ctx.emit('approval/request', {
+      agent: a,
+    }, () => Promise.resolve('rejected'))
+    assert.equal(calls[0].body, '【开发通知插件】需要授权', calls[0].body)
   } finally {
     __setNotify(null)
   }
