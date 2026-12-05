@@ -174,6 +174,13 @@ export function __setExecFile(fn: typeof execFile | null): void {
   execFileImpl = fn ?? execFile
 }
 
+/** 标题异步等待参数；测试可置 0 使完成通知走同步回退路径。 */
+let titleTiming = { waitMs: 4_000, pollMs: 300 }
+/** 仅供测试调整标题等待时序；传 null 恢复默认。 */
+export function __setTitleTiming(t: { waitMs: number; pollMs: number } | null): void {
+  titleTiming = t ?? { waitMs: 4_000, pollMs: 300 }
+}
+
 function xmlEscape(s: string): string {
   return s.replace(/[<>&'"]/g, (c) => {
     switch (c) {
@@ -257,20 +264,50 @@ export function apply(ctx: Context, config: ConfigValue): void {
   } catch {
     titleService = undefined
   }
+  if (!titleService) {
+    warn('[windows-notify] 未获取到 sessionTitle 服务，会话标签将回退为工作区目录名')
+  }
 
-  /** 优先取真实会话标题，拿不到再回退 cwd 末段 / id 前 8 位。 */
-  const sessionLabel = (agent: AgentLike | undefined): string => {
+  /** 取真实会话标题；服务缺失/读取失败/尚无标题时返回空串（调用方决定回退）。 */
+  const realTitle = (agent: AgentLike | undefined): string => {
     const session = agent?.session
     if (titleService && session) {
       try {
-        const snap = titleService.get(session)
-        const t = snap?.title
+        const t = titleService.get(session)?.title
         if (t && t.trim()) return t.trim()
       } catch {
         // 服务读取失败不影响通知，静默回退
       }
     }
-    return fallbackLabel(agent)
+    return ''
+  }
+
+  /** 最终会话标签：真实标题优先，否则回退 cwd 末段 / id 前 8 位。 */
+  const sessionLabel = (agent: AgentLike | undefined): string => realTitle(agent) || fallbackLabel(agent)
+
+  // 标题是异步生成的（fallback / LLM），会话刚 idle 时 session/title 事件可能
+  // 尚未落库。取不到时轮询等待一小段时间，拿到真实标题再发通知，超时才回退。
+  const notifyComplete = (agent: AgentLike | undefined) => {
+    const title = pick('complete', lang)
+    const label = realTitle(agent)
+    if (label) {
+      notify(title, `${pick('sessionLabel', lang)}: ${label}`)
+      return
+    }
+    const fallback = fallbackLabel(agent)
+    // waitMs <= 0：不等待，立即用回退标签发通知（测试用，保持同步）。
+    if (titleTiming.waitMs <= 0) {
+      notify(title, `${pick('sessionLabel', lang)}: ${fallback}`)
+      return
+    }
+    const deadline = Date.now() + titleTiming.waitMs
+    const timer = setInterval(() => {
+      const t = realTitle(agent)
+      if (t || Date.now() >= deadline) {
+        clearInterval(timer)
+        notify(title, `${pick('sessionLabel', lang)}: ${t || fallback}`)
+      }
+    }, titleTiming.pollMs)
   }
 
   // 真实发送器按本次 config 绑定；测试通过 __setNotify 设置 override 后走 mock。
@@ -305,7 +342,7 @@ export function apply(ctx: Context, config: ConfigValue): void {
         const last = lastNotifyAt.get(id) ?? 0
         if (now - last < config.minIdleIntervalMs) return
         lastNotifyAt.set(id, now)
-        notify(pick('complete', lang), `${pick('sessionLabel', lang)}: ${sessionLabel(p.agent)}`)
+        notifyComplete(p.agent)
       } catch (error) {
         warn(`[windows-notify] agent/status 处理异常: ${error instanceof Error ? error.message : String(error)}`)
       }

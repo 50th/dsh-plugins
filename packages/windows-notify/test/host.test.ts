@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { apply, Config, __setNotify, __setExecFile, sendWindowsToast } from '../src/index.ts'
+import test, { before, after } from 'node:test'
+import { apply, Config, __setNotify, __setExecFile, __setTitleTiming, sendWindowsToast } from '../src/index.ts'
 import type { ConfigValue } from '../src/index.ts'
+
+// 默认让完成通知走同步回退路径，避免异步轮询干扰同步断言。
+before(() => __setTitleTiming({ waitMs: 0, pollMs: 0 }))
+after(() => __setTitleTiming(null))
 
 interface CapturedCall {
   title: string
@@ -155,6 +159,56 @@ test('会话完成：sessionTitle.get 抛错不影响通知，静默回退', () 
     assert.equal(calls.length, 1, '服务抛错仍应发通知')
     assert.ok(calls[0].body.includes('my-project'), '应回退到 cwd: ' + calls[0].body)
   } finally {
+    __setNotify(null)
+  }
+})
+
+test('会话完成：标题异步就绪时，轮询等待后用真实标题发通知', async () => {
+  // 标题在 idle 时尚未生成，一段时间后才落库 → 应等待并发出真实标题。
+  __setTitleTiming({ waitMs: 2000, pollMs: 30 })
+  try {
+    const calls: CapturedCall[] = []
+    __setNotify((t, b) => calls.push({ title: t, body: b }))
+    let ready = false
+    const titleService = { get: (_s: unknown) => (ready ? { title: '异步生成的标题' } : undefined) }
+    const { ctx } = makeCtx((name) => (name === 'sessionTitle' ? titleService : undefined))
+    apply(ctx as never, defaults({ minIdleIntervalMs: 0 }))
+    const a = agent('root-1', undefined, 'D:/work/my-project')
+    ctx.emit('agent/status', { agent: a, status: 'running' })
+    ctx.emit('agent/status', { agent: a, status: 'idle' })
+    assert.equal(calls.length, 0, '标题未就绪时不应立即发通知')
+    // 模拟 200ms 后标题落库
+    await new Promise((r) => setTimeout(r, 200))
+    ready = true
+    // 等待轮询发出通知
+    const deadline = Date.now() + 1500
+    while (calls.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 30))
+    assert.equal(calls.length, 1, '标题就绪后应发出通知')
+    assert.ok(calls[0].body.includes('异步生成的标题'), calls[0].body)
+    assert.ok(!calls[0].body.includes('my-project'), '不应回退到 cwd: ' + calls[0].body)
+  } finally {
+    __setTitleTiming({ waitMs: 0, pollMs: 0 })
+    __setNotify(null)
+  }
+})
+
+test('会话完成：标题始终未就绪，等待超时后回退到 cwd', async () => {
+  __setTitleTiming({ waitMs: 300, pollMs: 30 })
+  try {
+    const calls: CapturedCall[] = []
+    __setNotify((t, b) => calls.push({ title: t, body: b }))
+    const titleService = { get: (_s: unknown) => undefined } // 永远没有标题
+    const { ctx } = makeCtx((name) => (name === 'sessionTitle' ? titleService : undefined))
+    apply(ctx as never, defaults({ minIdleIntervalMs: 0 }))
+    const a = agent('root-1', undefined, 'D:/work/my-project')
+    ctx.emit('agent/status', { agent: a, status: 'running' })
+    ctx.emit('agent/status', { agent: a, status: 'idle' })
+    const deadline = Date.now() + 2000
+    while (calls.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 30))
+    assert.equal(calls.length, 1, '超时后应发出回退通知')
+    assert.ok(calls[0].body.includes('my-project'), '应回退到 cwd: ' + calls[0].body)
+  } finally {
+    __setTitleTiming({ waitMs: 0, pollMs: 0 })
     __setNotify(null)
   }
 })
