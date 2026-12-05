@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Windows notifications",
+    "description": "Sends a Windows toast when a session finishes, an approval is needed, or a goal completes or gets blocked, so you can switch windows and still come back in time."
+  }
+}

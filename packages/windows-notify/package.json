@@ -1,0 +1,41 @@
+{
+  "name": "dsh-windows-notify",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "会话完成、需要授权或目标达成/受阻时，向 Windows 通知中心发送 toast 提醒。",
+  "engines": {
+    "dsh": ">=0.1.5-rc.3 <0.3.0-0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node ./scripts/build-plugin.mjs",
+    "check": "tsc -p tsconfig.json",
+    "test": "node ./scripts/build-plugin.mjs && node --import tsx --test test/*.test.ts",
+    "clean": "node ./scripts/clean-plugin.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "@types/node": "^24.19.4",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

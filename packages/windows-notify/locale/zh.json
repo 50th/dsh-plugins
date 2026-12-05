@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Windows 通知提醒",
+    "description": "会话完成、需要授权或目标达成/受阻时，向 Windows 通知中心发送 toast 提醒，方便你切到其他窗口后及时回来处理。"
+  }
+}
