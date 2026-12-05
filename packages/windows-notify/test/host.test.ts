@@ -13,7 +13,7 @@ interface CapturedCall {
 }
 
 interface MockCtx {
-  on(event: string, listener: (...args: unknown[]) => unknown): () => void
+  on(event: string, listener: (...args: unknown[]) => unknown, options?: { global?: boolean }): () => void
   get?(name: string): unknown
   logger: { info(msg: string): void; warn(msg: string): void }
   emit(event: string, ...args: unknown[]): unknown
@@ -24,7 +24,8 @@ function makeCtx(getter?: (name: string) => unknown): { ctx: MockCtx; info: stri
   const warn: string[] = []
   const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
   const ctx: MockCtx = {
-    on(event, listener) {
+    on(event, listener, _options) {
+      void _options
       const arr = listeners.get(event) ?? []
       arr.push(listener)
       listeners.set(event, arr)
@@ -47,8 +48,16 @@ function makeCtx(getter?: (name: string) => unknown): { ctx: MockCtx; info: stri
   return { ctx, info, warn }
 }
 
-function agent(id: string, origin?: string, cwd?: string) {
-  return { id, session: { header: { id, origin, cwd } } }
+interface TestEvent { readonly type: string; readonly data?: { readonly title?: string } }
+
+function agent(id: string, origin?: string, cwd?: string, events?: readonly TestEvent[]) {
+  return {
+    id,
+    session: {
+      header: { id, origin, cwd },
+      ...(events ? { snapshotEvents: () => events } : {}),
+    },
+  }
 }
 
 function resolveConfig(partial?: Partial<ConfigValue>): ConfigValue {
@@ -117,6 +126,79 @@ test('会话完成：正文优先用真实会话标题而非工作区目录名',
   }
 })
 
+test('会话完成：优先从 session 事件日志折叠 session/title，无需 sessionTitle 服务', () => {
+  const calls: CapturedCall[] = []
+  __setNotify((t, b) => calls.push({ title: t, body: b }))
+  try {
+    // 模拟用户插件作用域拿不到根作用域的 sessionTitle 服务（ctx.get 返回 undefined，
+    // 即实际故障场景），但 session.snapshotEvents() 已包含 session/title 事件。
+    const a = agent('root-1', undefined, 'D:/work/my-project', [
+      { type: 'user/message' },
+      { type: 'session/title', data: { title: '旧标题会被覆盖' } },
+      { type: 'assistant/message' },
+      { type: 'session/title', data: { title: '修复通知标题' } },
+    ])
+    const { ctx } = makeCtx() // 不提供 sessionTitle 服务
+    apply(ctx as never, defaults({ minIdleIntervalMs: 0 }))
+    ctx.emit('agent/status', { agent: a, status: 'running' })
+    ctx.emit('agent/status', { agent: a, status: 'idle' })
+    assert.equal(calls.length, 1)
+    assert.ok(calls[0].body.includes('修复通知标题'), '应取最后一条 session/title: ' + calls[0].body)
+    assert.ok(!calls[0].body.includes('旧标题会被覆盖'), '不应取较早的标题: ' + calls[0].body)
+    assert.ok(!calls[0].body.includes('my-project'), '不应回退到工作区目录名: ' + calls[0].body)
+  } finally {
+    __setNotify(null)
+  }
+})
+
+test('会话完成：session/title 事件先于 idle 到达 → 命中缓存零延迟通知', () => {
+  // 标题事件先入库（多轮会话的常见情况），idle 时立即用真实标题通知，无等待。
+  __setTitleTiming({ waitMs: 5000, pollMs: 0 })
+  try {
+    const calls: CapturedCall[] = []
+    __setNotify((t, b) => calls.push({ title: t, body: b }))
+    const { ctx } = makeCtx()
+    apply(ctx as never, defaults({ minIdleIntervalMs: 0 }))
+    const a = agent('root-1', undefined, 'D:/work/my-project')
+    // 模拟标题已生成：session/event 全局事件先到达
+    ctx.emit('session/event', { id: 'root-1' }, { type: 'session/title', data: { title: '已有标题的会话' } })
+    ctx.emit('agent/status', { agent: a, status: 'running' })
+    ctx.emit('agent/status', { agent: a, status: 'idle' })
+    assert.equal(calls.length, 1)
+    assert.ok(calls[0].body.includes('已有标题的会话'), calls[0].body)
+    assert.ok(!calls[0].body.includes('my-project'), '不应回退到 cwd: ' + calls[0].body)
+  } finally {
+    __setTitleTiming({ waitMs: 0, pollMs: 0 })
+    __setNotify(null)
+  }
+})
+
+test('会话完成：idle 时标题未生成，session/title 事件到达后立即补发', async () => {
+  // 新会话第一轮：idle 时标题尚未生成 → 挂起；session/title 事件一生成立即补发。
+  __setTitleTiming({ waitMs: 5000, pollMs: 0 })
+  try {
+    const calls: CapturedCall[] = []
+    __setNotify((t, b) => calls.push({ title: t, body: b }))
+    const { ctx } = makeCtx()
+    apply(ctx as never, defaults({ minIdleIntervalMs: 0 }))
+    const a = agent('root-1', undefined, 'D:/work/my-project')
+    ctx.emit('agent/status', { agent: a, status: 'running' })
+    ctx.emit('agent/status', { agent: a, status: 'idle' })
+    assert.equal(calls.length, 0, '标题未生成时不应立即发回退通知')
+    // 模拟标题生成：事件到达后应立刻补发（不靠轮询周期）
+    await new Promise((r) => setTimeout(r, 50))
+    ctx.emit('session/event', { id: 'root-1' }, { type: 'session/title', data: { title: '刚生成的标题' } })
+    const deadline = Date.now() + 500
+    while (calls.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10))
+    assert.equal(calls.length, 1, '标题事件到达后应立即补发')
+    assert.ok(calls[0].body.includes('刚生成的标题'), calls[0].body)
+    assert.ok(!calls[0].body.includes('my-project'), '不应回退到 cwd: ' + calls[0].body)
+  } finally {
+    __setTitleTiming({ waitMs: 0, pollMs: 0 })
+    __setNotify(null)
+  }
+})
+
 test('会话完成：sessionTitle 缺失或无标题时回退到 cwd / id', () => {
   const calls: CapturedCall[] = []
   __setNotify((t, b) => calls.push({ title: t, body: b }))
@@ -163,50 +245,43 @@ test('会话完成：sessionTitle.get 抛错不影响通知，静默回退', () 
   }
 })
 
-test('会话完成：标题异步就绪时，轮询等待后用真实标题发通知', async () => {
-  // 标题在 idle 时尚未生成，一段时间后才落库 → 应等待并发出真实标题。
-  __setTitleTiming({ waitMs: 2000, pollMs: 30 })
+test('会话完成：标题事件始终未到达，等待超时后回退到 cwd', async () => {
+  __setTitleTiming({ waitMs: 250, pollMs: 0 })
   try {
     const calls: CapturedCall[] = []
     __setNotify((t, b) => calls.push({ title: t, body: b }))
-    let ready = false
-    const titleService = { get: (_s: unknown) => (ready ? { title: '异步生成的标题' } : undefined) }
-    const { ctx } = makeCtx((name) => (name === 'sessionTitle' ? titleService : undefined))
+    const { ctx } = makeCtx() // 无 sessionTitle 服务，session/event 也不发 title
     apply(ctx as never, defaults({ minIdleIntervalMs: 0 }))
     const a = agent('root-1', undefined, 'D:/work/my-project')
     ctx.emit('agent/status', { agent: a, status: 'running' })
     ctx.emit('agent/status', { agent: a, status: 'idle' })
-    assert.equal(calls.length, 0, '标题未就绪时不应立即发通知')
-    // 模拟 200ms 后标题落库
-    await new Promise((r) => setTimeout(r, 200))
-    ready = true
-    // 等待轮询发出通知
-    const deadline = Date.now() + 1500
-    while (calls.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 30))
-    assert.equal(calls.length, 1, '标题就绪后应发出通知')
-    assert.ok(calls[0].body.includes('异步生成的标题'), calls[0].body)
-    assert.ok(!calls[0].body.includes('my-project'), '不应回退到 cwd: ' + calls[0].body)
+    const deadline = Date.now() + 2000
+    while (calls.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
+    assert.equal(calls.length, 1, '超时后应发出回退通知')
+    assert.ok(calls[0].body.includes('my-project'), '应回退到 cwd: ' + calls[0].body)
   } finally {
     __setTitleTiming({ waitMs: 0, pollMs: 0 })
     __setNotify(null)
   }
 })
 
-test('会话完成：标题始终未就绪，等待超时后回退到 cwd', async () => {
-  __setTitleTiming({ waitMs: 300, pollMs: 30 })
+test('会话完成：session/disposed 清理挂起项，不泄漏也不发错通知', async () => {
+  __setTitleTiming({ waitMs: 5000, pollMs: 0 })
   try {
     const calls: CapturedCall[] = []
     __setNotify((t, b) => calls.push({ title: t, body: b }))
-    const titleService = { get: (_s: unknown) => undefined } // 永远没有标题
-    const { ctx } = makeCtx((name) => (name === 'sessionTitle' ? titleService : undefined))
+    const { ctx } = makeCtx()
     apply(ctx as never, defaults({ minIdleIntervalMs: 0 }))
     const a = agent('root-1', undefined, 'D:/work/my-project')
     ctx.emit('agent/status', { agent: a, status: 'running' })
     ctx.emit('agent/status', { agent: a, status: 'idle' })
-    const deadline = Date.now() + 2000
-    while (calls.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 30))
-    assert.equal(calls.length, 1, '超时后应发出回退通知')
-    assert.ok(calls[0].body.includes('my-project'), '应回退到 cwd: ' + calls[0].body)
+    assert.equal(calls.length, 0, '挂起中尚未通知')
+    // 会话销毁：应清掉挂起 timer，不再补发
+    ctx.emit('session/disposed', { id: 'root-1' })
+    // 之后即使收到该会话的 title 事件也不应再通知（缓存已清、pending 已删）
+    ctx.emit('session/event', { id: 'root-1' }, { type: 'session/title', data: { title: '不应发出' } })
+    await new Promise((r) => setTimeout(r, 100))
+    assert.equal(calls.length, 0, '销毁后不应再补发通知')
   } finally {
     __setTitleTiming({ waitMs: 0, pollMs: 0 })
     __setNotify(null)

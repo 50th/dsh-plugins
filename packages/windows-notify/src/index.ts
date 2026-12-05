@@ -91,8 +91,20 @@ interface SessionHeaderLike {
   readonly origin?: string
 }
 
+/** 会话事件日志中的一条事件（最小声明，仅取 session/title 的 data.title）。 */
+interface SessionEventLike {
+  readonly type: string
+  readonly data?: { readonly title?: string }
+}
+
 interface SessionLike {
   readonly header?: SessionHeaderLike
+  /**
+   * 实时 Session 实例的事件日志快照（@deepseek-ai/dsh-session Session.snapshotEvents）。
+   * 用户插件运行在隔离作用域，可能拿不到根作用域的 sessionTitle 服务，因此直接从
+   * 会话日志折叠 session/title 事件是最可靠的标题来源。可选字段：回放/测试载荷可缺省。
+   */
+  readonly snapshotEvents?: () => readonly SessionEventLike[]
 }
 
 interface AgentLike {
@@ -136,10 +148,35 @@ function isSubagent(agent: AgentLike | undefined): boolean {
 /**
  * sessionTitle 服务的最小读取契约（运行时来自 @deepseek-ai/dsh-session-title）。
  * get(session) 从会话日志折叠出最新标题：用户重命名 / LLM 生成 / 首条消息 fallback。
- * 该服务在某些部署下可能缺失，故不放入 inject，而是防御式获取。
+ * 用户插件运行在隔离作用域，可能拿不到根作用域的该服务（ctx.get 返回 undefined），
+ * 故不放入 inject，而是防御式获取，仅在事件日志折叠失败时作为次要回退。
  */
 interface SessionTitleServiceLike {
   get(session: unknown): { readonly title?: string } | undefined
+}
+
+/**
+ * 从会话事件日志折叠出最新 session/title 事件的标题。
+ * 复刻官方 @deepseek-ai/dsh-session-title 的 foldSessionTitle：取最后一条
+ * type === 'session/title' 事件的 data.title。不依赖任何服务可见性，是最可靠的来源。
+ */
+function foldTitleFromEvents(session: SessionLike | undefined): string {
+  if (!session) return ''
+  let events: readonly SessionEventLike[]
+  try {
+    events = session.snapshotEvents?.() ?? []
+  } catch {
+    return ''
+  }
+  // 倒序找最后一条 session/title，数组可能很长，从尾部扫描一次即可。
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (e?.type === 'session/title') {
+      const t = e.data?.title
+      if (t && t.trim()) return t.trim()
+    }
+  }
+  return ''
 }
 
 /** 拿不到真实标题时的回退标识：cwd 末段，再回退 id 前 8 位。 */
@@ -238,7 +275,7 @@ export function __setNotify(fn: NotifyFn | null): void {
 /* ------------------------------------------------------------------ */
 
 interface HostContext {
-  on(event: string, listener: (...args: unknown[]) => unknown): () => void
+  on(event: string, listener: (...args: unknown[]) => unknown, options?: { global?: boolean }): () => void
   get?(name: string): unknown
   logger?: { info?(msg: string): void; warn?(msg: string): void }
 }
@@ -257,23 +294,39 @@ export function apply(ctx: Context, config: ConfigValue): void {
 
   const lang: Lang = config.language === 'en' ? 'en' : 'zh'
 
-  // 防御式获取 sessionTitle 服务（部分部署可能未挂载）；缺失时回退到 cwd/id。
+  // 防御式获取 sessionTitle 服务：用户插件运行在隔离作用域，ctx.get 往往返回
+  // undefined（属正常）。它只是最末回退；主路径不依赖服务作用域。
   let titleService: SessionTitleServiceLike | undefined
   try {
     titleService = host.get?.('sessionTitle') as SessionTitleServiceLike | undefined
   } catch {
     titleService = undefined
   }
-  if (!titleService) {
-    warn('[windows-notify] 未获取到 sessionTitle 服务，会话标签将回退为工作区目录名')
-  }
 
-  /** 取真实会话标题；服务缺失/读取失败/尚无标题时返回空串（调用方决定回退）。 */
+  // 事件驱动的标题缓存：监听全局 session/event，session/title 事件一生成立即入库。
+  // 这样多轮会话 idle 时标题早已在缓存 → 零延迟通知；新会话第一轮 idle 时标题若
+  // 尚未生成，则挂起 pending，等事件到达立刻补发（比轮询延迟低得多）。
+  const titleCache = new Map<string, string>()
+  const pendingComplete = new Map<string, { agent: AgentLike | undefined; fallback: string; timer: NodeJS.Timeout }>()
+
+  const sessionIdOf = (agent: AgentLike | undefined): string | undefined =>
+    agent?.session?.header?.id ?? agent?.id
+
+  /**
+   * 取真实会话标题：优先缓存（事件已到达）→ 直接折叠会话日志快照 → sessionTitle 服务。
+   * 都没有返回空串（调用方回退 cwd/id）。
+   */
   const realTitle = (agent: AgentLike | undefined): string => {
-    const session = agent?.session
-    if (titleService && session) {
+    const id = sessionIdOf(agent)
+    if (id) {
+      const cached = titleCache.get(id)
+      if (cached) return cached
+    }
+    const fromLog = foldTitleFromEvents(agent?.session)
+    if (fromLog) return fromLog
+    if (titleService && agent?.session) {
       try {
-        const t = titleService.get(session)?.title
+        const t = titleService.get(agent.session)?.title
         if (t && t.trim()) return t.trim()
       } catch {
         // 服务读取失败不影响通知，静默回退
@@ -282,33 +335,69 @@ export function apply(ctx: Context, config: ConfigValue): void {
     return ''
   }
 
-  /** 最终会话标签：真实标题优先，否则回退 cwd 末段 / id 前 8 位。 */
-  const sessionLabel = (agent: AgentLike | undefined): string => realTitle(agent) || fallbackLabel(agent)
+  const notifyCompleteBody = (label: string): void =>
+    notify(pick('complete', lang), `${pick('sessionLabel', lang)}: ${label}`)
 
-  // 标题是异步生成的（fallback / LLM），会话刚 idle 时 session/title 事件可能
-  // 尚未落库。取不到时轮询等待一小段时间，拿到真实标题再发通知，超时才回退。
+  // 完成通知：命中标题立即发；否则挂起等 session/title 事件到达后立刻补发，
+  // 超过 titleTiming.waitMs 仍未到达则用回退标签（保证最终一定通知）。
   const notifyComplete = (agent: AgentLike | undefined) => {
-    const title = pick('complete', lang)
     const label = realTitle(agent)
     if (label) {
-      notify(title, `${pick('sessionLabel', lang)}: ${label}`)
+      notifyCompleteBody(label)
       return
     }
     const fallback = fallbackLabel(agent)
     // waitMs <= 0：不等待，立即用回退标签发通知（测试用，保持同步）。
     if (titleTiming.waitMs <= 0) {
-      notify(title, `${pick('sessionLabel', lang)}: ${fallback}`)
+      notifyCompleteBody(fallback)
       return
     }
-    const deadline = Date.now() + titleTiming.waitMs
-    const timer = setInterval(() => {
-      const t = realTitle(agent)
-      if (t || Date.now() >= deadline) {
-        clearInterval(timer)
-        notify(title, `${pick('sessionLabel', lang)}: ${t || fallback}`)
-      }
-    }, titleTiming.pollMs)
+    const id = sessionIdOf(agent)
+    if (!id) {
+      notifyCompleteBody(fallback)
+      return
+    }
+    const timer = setTimeout(() => {
+      pendingComplete.delete(id)
+      notifyCompleteBody(fallback)
+    }, titleTiming.waitMs)
+    pendingComplete.set(id, { agent, fallback, timer })
   }
+
+  // 全局监听 session/event：缓存最新标题，并唤醒挂起的完成通知。
+  host.on('session/event', ((session: { readonly id?: string }, event: SessionEventLike) => {
+    try {
+      if (event?.type !== 'session/title') return
+      const id = session?.id
+      const t = event.data?.title
+      if (!id || !t) return
+      const trimmed = t.trim()
+      if (!trimmed) return
+      titleCache.set(id, trimmed)
+      const pending = pendingComplete.get(id)
+      if (pending) {
+        clearTimeout(pending.timer)
+        pendingComplete.delete(id)
+        notifyCompleteBody(trimmed)
+      }
+    } catch (error) {
+      warn(`[windows-notify] session/event 处理异常: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }) as (...args: unknown[]) => unknown, { global: true })
+
+  // 会话销毁时清理缓存与挂起项，避免内存泄漏。
+  host.on('session/disposed', ((session: { readonly id?: string }) => {
+    try {
+      const id = session?.id
+      if (!id) return
+      titleCache.delete(id)
+      const pending = pendingComplete.get(id)
+      if (pending) {
+        clearTimeout(pending.timer)
+        pendingComplete.delete(id)
+      }
+    } catch { /* ignore */ }
+  }) as (...args: unknown[]) => unknown, { global: true })
 
   // 真实发送器按本次 config 绑定；测试通过 __setNotify 设置 override 后走 mock。
   const realNotify: NotifyFn = (title, body) =>
