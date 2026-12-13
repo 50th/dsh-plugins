@@ -5,7 +5,7 @@
   "type": "module",
   "description": "会话完成、需要授权或目标达成/受阻时，向 Windows 通知中心发送 toast 提醒。",
   "engines": {
-    "dsh": ">=0.1.5-rc.3 <0.3.0-0"
+    "dsh": ">=0.1.5-rc.3"
   },
   "exports": {
     ".": "./index.js",

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Delete Harness sessions with their subagent children, and manage them from a Trash-backed panel.",
   "engines": {
-    "dsh": ">=0.1.5-rc.3 <0.3.0-0"
+    "dsh": ">=0.1.5-rc.3"
   },
   "exports": {
     ".": "./index.js",

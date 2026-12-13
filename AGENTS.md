@@ -11,7 +11,7 @@
   - `packages/trae-provider`（`dsh-trae-provider`，把本机 Trae 账号的模型接入 DSH）
 - 历史外部副本：`~/.dsh/plugins/trae-credits` 已迁入 `packages/trae-provider`，
   仅在用户明确要求时才修改该外部目录
-- 目标运行时：DSH Desktop `0.2.2-rc.5`（Electron 自带 dsh runtime）
+- 目标运行时：DSH Desktop `0.3.0-rc.1`（Electron 自带 dsh runtime）
 
 ## 硬性约束
 
@@ -196,7 +196,7 @@ export function createPlugin(React: PluginReact): {
 
 ## 兼容性与参考
 
-- Desktop 运行时：`0.2.2-rc.5`
+- Desktop 运行时：`0.3.0-rc.1`
 - `~/.dsh/profiles/node_modules` 中的 `@deepseek-ai/*` 可能是 `0.1.5-rc.3`，其 README 不代表实际运行时。
 - Desktop 0.2.2 文档在安装目录 `resources/app.asar` 内：
   - `dsh/docs/subsystems/slots.zh.md`
