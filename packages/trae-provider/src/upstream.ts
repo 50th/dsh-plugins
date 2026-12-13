@@ -11,17 +11,23 @@ import os from 'node:os'
 import { deviceHeaders, type TraeSession } from './auth.js'
 
 export const TRAE_CHAT_BASE = 'https://trae-api-cn.mchost.guru'
-const IDE_VERSION = '3.3.104'
-const IDE_VERSION_CODE = '20260929'
+/** 与 Trae CN 3.4.30 客户端一致的应用与 IDE 版本头，网关按它选择模型通道。 */
+const IDE_VERSION = '3.4.30'
+const IDE_VERSION_CODE = '20261201'
 const APP_ID = '6eefa01c-1036-4c7e-9ca5-d891f63bfcd8'
 /** 公开的产品归属标识，作为每个上游请求的 User-Agent。 */
 const USER_AGENT = 'deepseek-harness-trae-provider/0.1.0 (+https://github.com/deepseek-ai/deepseek-harness)'
 
-/** 当前平台的设备类型与系统版本，避免在非 Windows 上伪装成 Windows。 */
-function platformInfo(): { deviceType: string; osVersion: string } {
-  if (process.platform === 'win32') return { deviceType: 'windows', osVersion: 'Windows 10' }
-  if (process.platform === 'darwin') return { deviceType: 'darwin', osVersion: `macOS ${os.release()}` }
-  return { deviceType: 'linux', osVersion: `Linux ${os.release()}` }
+/** 当前平台的设备信息，避免在非 Windows 上伪装成 Windows。 */
+function platformInfo(): { deviceType: string; osVersion: string; systemType: string; cpu: string } {
+  const cpu = os.cpus()[0]?.model ?? 'unknown'
+  if (process.platform === 'win32') {
+    return { deviceType: 'windows', osVersion: 'Windows 10', systemType: 'Windows', cpu }
+  }
+  if (process.platform === 'darwin') {
+    return { deviceType: 'darwin', osVersion: `macOS ${os.release()}`, systemType: 'macOS', cpu }
+  }
+  return { deviceType: 'linux', osVersion: `Linux ${os.release()}`, systemType: 'Linux', cpu }
 }
 
 /** 上游请求的可选参数。 */
@@ -73,15 +79,21 @@ export class TraeUpstream {
       'user-agent': USER_AGENT,
       Authorization: `Cloud-IDE-JWT ${session.token}`,
       'X-Cloudide-Token': session.token,
+      'x-ide-token': session.token,
       'x-uid': session.userId ?? '',
       'x-app-id': APP_ID,
       'x-device-id': device.deviceId,
       'x-machine-id': device.machineId,
       'x-request-id': globalThis.crypto.randomUUID(),
+      'x-app-version': IDE_VERSION,
+      'x-app-version-code': IDE_VERSION_CODE,
       'x-ide-version': IDE_VERSION,
       'x-ide-version-code': IDE_VERSION_CODE,
+      'x-ide-version-type': 'stable',
+      'x-device-cpu': platform.cpu,
       'x-device-type': platform.deviceType,
       'x-os-version': platform.osVersion,
+      'x-system-type': platform.systemType,
       'Content-Type': 'application/json',
       Accept: accept,
     }

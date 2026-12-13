@@ -6,7 +6,7 @@ import path from 'node:path'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { buildBody } from '../src/adapter.ts'
-import { TraeAuth } from '../src/auth.ts'
+import { TraeAuth, deviceHeaders } from '../src/auth.ts'
 import { apply } from '../src/index.ts'
 import { CreditStatus, summarizeCredits } from '../src/status.ts'
 
@@ -134,7 +134,7 @@ test('trae-provider host half', async () => {
       reasoningEffort: 'extra_high',
     })
     assert.equal(body.model, 'qwen3.8-max')
-    assert.equal(body.reasoning_effort_level, 'extra_high')
+    assert.equal(body.reasoning_effort, 'extra_high')
     assert.equal(body.tool_choice, 'auto')
     const tools = body.tools as Array<{ function: { parameters: unknown } }>
     assert.equal(typeof tools[0]?.function.parameters, 'string')
@@ -225,6 +225,33 @@ test('TRAE_APP_DIR points TraeAuth at a custom user-data directory', async () =>
     )
     const auth = new TraeAuth()
     assert.equal((await auth.current())?.token, 'tok')
+  } finally {
+    if (previous === undefined) delete process.env.TRAE_APP_DIR
+    else process.env.TRAE_APP_DIR = previous
+    await fs.rm(home, { recursive: true, force: true })
+  }
+})
+
+test('登录态发现客户端注册的 16 位设备 id，并用于请求头', async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'trae-device-'))
+  const previous = process.env.TRAE_APP_DIR
+  process.env.TRAE_APP_DIR = path.join(home, 'Trae CN')
+  try {
+    const userDir = path.join(home, 'Trae CN', 'User')
+    await fs.mkdir(path.join(userDir, 'globalStorage'), { recursive: true })
+    const session = { token: 'tok', expiredAt: new Date(Date.now() + 3_600_000).toISOString() }
+    await fs.writeFile(
+      path.join(userDir, 'globalStorage', 'storage.json'),
+      JSON.stringify({
+        'iCubeAuthInfo://icube.cloudide': JSON.stringify(session),
+        'iCubeAuthInfo://icube-dc:1234567890123456': 'ciphertext',
+        'telemetry.machineId': 'machine-1',
+      }),
+    )
+    const auth = new TraeAuth()
+    const found = await auth.current()
+    assert.equal(found?.deviceId, '1234567890123456')
+    assert.deepEqual(deviceHeaders(found), { machineId: 'machine-1', deviceId: '1234567890123456' })
   } finally {
     if (previous === undefined) delete process.env.TRAE_APP_DIR
     else process.env.TRAE_APP_DIR = previous

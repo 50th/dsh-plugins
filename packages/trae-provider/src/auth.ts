@@ -26,6 +26,8 @@ export interface TraeSession {
   }
   appDir?: string
   machineId?: string
+  /** Trae 客户端自己注册的设备 id（`iCubeAuthInfo://icube-dc:<id>` 的后缀）。 */
+  deviceId?: string
   [key: string]: unknown
 }
 
@@ -58,6 +60,8 @@ const SALT_D = Uint8Array.from([
 ])
 
 const AUTH_KEY = 'iCubeAuthInfo://icube.cloudide'
+/** 客户端向设备服务注册后写在 storage.json 里的设备 id 键前缀。 */
+const DEVICE_KEY_PREFIX = 'iCubeAuthInfo://icube-dc:'
 const REFRESH_WINDOW_MS = 5 * 60 * 1000
 
 function xorSalts(left: Uint8Array, right: Uint8Array): Uint8Array {
@@ -121,10 +125,14 @@ function readStorage(appDir: string): TraeSession | undefined {
     ? (JSON.parse(encoded) as TraeSession)
     : decryptStorageValue(encoded)
   const machineId = storage['telemetry.machineId']
+  const deviceKey = Object.keys(storage).find((key) => key.startsWith(DEVICE_KEY_PREFIX))
+  const deviceId = deviceKey?.slice(DEVICE_KEY_PREFIX.length)
   return {
     ...auth,
     appDir,
     ...(typeof machineId === 'string' ? { machineId } : {}),
+    // 网关按客户端自己注册的设备 id 做风控：用自造的 id 会被直接以 4011 拒绝。
+    ...(typeof deviceId === 'string' && deviceId !== '' ? { deviceId } : {}),
   }
 }
 
@@ -229,8 +237,11 @@ export class TraeAuth {
 }
 
 /**
- * Trae 客户端发送的稳定设备身份；`x-device-id` 是 machine id 的哈希，
- * 与官方客户端的派生方式一致。
+ * Trae 客户端发送的稳定设备身份。
+ *
+ * `x-device-id` 必须是客户端自己向设备服务注册的 id（16 位数字），否则网关
+ * 会把请求当成未注册客户端并以 4011 拒绝；只有 storage.json 里找不到时，
+ * 才退回按 machineId 派生的稳定值。`x-machine-id` 优先用 telemetry.machineId。
  * @param session 当前会话。
  * @returns 请求头取值。
  */
@@ -239,8 +250,9 @@ export function deviceHeaders(session: TraeSession | undefined): { machineId: st
     typeof session?.machineId === 'string' && session.machineId.length > 0
       ? session.machineId
       : createHash('sha256').update(`${process.env.COMPUTERNAME ?? 'trae-provider'}:${homedir()}`).digest('hex')
+  const registered = typeof session?.deviceId === 'string' ? session.deviceId.trim() : ''
   return {
     machineId,
-    deviceId: createHash('sha256').update(machineId).digest('hex').slice(0, 32),
+    deviceId: registered !== '' ? registered : createHash('sha256').update(machineId).digest('hex').slice(0, 32),
   }
 }

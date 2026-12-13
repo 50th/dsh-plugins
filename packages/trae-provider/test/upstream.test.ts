@@ -27,6 +27,13 @@ test('upstream requests carry attribution and platform headers', async () => {
     assert.equal(headers['x-device-type'], expectedDevice)
     assert.ok((headers['x-os-version'] ?? '').length > 0)
     if (process.platform === 'win32') assert.equal(headers['x-os-version'], 'Windows 10')
+    // 与 Trae 3.4.x 客户端一致的身份头：网关按应用/IDE 版本选择模型通道。
+    assert.equal(headers['x-ide-token'], 'tok')
+    assert.equal(headers['x-ide-version'], headers['x-app-version'])
+    assert.equal(headers['x-ide-version-code'], headers['x-app-version-code'])
+    assert.equal(headers['x-ide-version-type'], 'stable')
+    assert.ok((headers['x-device-cpu'] ?? '').length > 0)
+    assert.ok((headers['x-system-type'] ?? '').length > 0)
   } finally {
     globalThis.fetch = original
   }

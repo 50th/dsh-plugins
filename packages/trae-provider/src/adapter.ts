@@ -65,6 +65,8 @@ interface ToolLike {
 export interface GenerateOptionsLike {
   provider?: string
   model: string
+  /** DSH 会话 id；Trae 按它把一次会话的多个步骤算作同一段对话。 */
+  sessionId?: string
   reasoningEffort?: string
   messages?: MessageLike[]
   system?: string
@@ -246,24 +248,21 @@ export function buildBody(options: GenerateOptionsLike): Record<string, unknown>
 
   const model = upstreamModel(options.model)
   const level = reasoningLevel(options.reasoningEffort)
+  // 请求体对齐 Trae 3.4.x 客户端自己的 llm_utils_chat：模型按
+  // config_name/model 指名，不再用 custom_model 块；推理档位字段名是
+  // reasoning_effort；session_id 是会话级 id，缺省才临时生成。
   const body: Record<string, unknown> = {
     messages,
     model,
+    config_name: model,
     function: 'chat_v3',
     stream: true,
     request_id: globalThis.crypto.randomUUID(),
-    session_id: globalThis.crypto.randomUUID(),
-    reasoning_effort_level: level,
-    custom_model: {
-      provider: '',
-      config_name: model,
-      display_model_name: model,
-      model_name: model,
-      is_preset: true,
-      config_source: 1,
-      multimodal: true,
-      reasoning_effort_level: level,
-    },
+    session_id:
+      typeof options.sessionId === 'string' && options.sessionId !== ''
+        ? options.sessionId
+        : globalThis.crypto.randomUUID(),
+    reasoning_effort: level,
   }
   if (Array.isArray(options.tools) && options.tools.length > 0) {
     body.tools = options.tools
@@ -301,8 +300,23 @@ function classifyHttp(status: number, detail: string): TraeError {
   return failure(`Trae 请求被拒绝（HTTP ${status}）。${text}`, 'INVALID_REQUEST', status)
 }
 
+/** 上游限流码：Trae 网关在账号级限流时以裸错误事件返回 4011。 */
+const RATE_LIMIT_CODE = 4011
+
+function isRateLimitEvent(code: unknown, text: string): boolean {
+  if (Number(code) === RATE_LIMIT_CODE) return true
+  return /rate limit|too many requests|请求过于频繁|请求频率|限流/i.test(text)
+}
+
 function classifyEvent(code: unknown, message: unknown): TraeError {
   const text = typeof message === 'string' ? message : JSON.stringify(message ?? {})
+  if (isRateLimitEvent(code, text)) {
+    return failure(
+      `Trae 账号触发限流${Number(code) === RATE_LIMIT_CODE ? '（4011）' : ''}：${text}。` +
+        '该限制按 Trae 账号生效，插件无法绕过；请等待几分钟后重试，或先确认 Trae 客户端没有同时在用同一账号高频调用。',
+      'RATE_LIMIT',
+    )
+  }
   if (code === 4026) {
     return failure(
       `Trae 上下文超出上限（约 256K token）：${text}。请压缩会话（/compact）或新建会话后重试。`,

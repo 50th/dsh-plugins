@@ -147,3 +147,62 @@ test('empty completions end with a retryable error finish', async () => {
     'EMPTY_RESPONSE',
   )
 })
+
+test('请求体对齐 Trae 3.4.x 官方 llm_utils_chat', () => {
+  const body = buildBody({
+    model: 'deepseek-v4.1-flash',
+    sessionId: 'session-1',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+  })
+  assert.equal(body.function, 'chat_v3')
+  assert.equal(body.model, 'deepseek-v4.1-flash')
+  assert.equal(body.config_name, 'deepseek-v4.1-flash')
+  assert.equal(body.session_id, 'session-1')
+  assert.equal(body.reasoning_effort, 'high')
+  // 官方请求不再携带 custom_model 与 reasoning_effort_level。
+  assert.equal('custom_model' in body, false)
+  assert.equal('reasoning_effort_level' in body, false)
+})
+
+test('没有会话 id 时 session_id 仍然独立生成', () => {
+  const first = buildBody({ model: 'deepseek-v4.1-flash' })
+  const second = buildBody({ model: 'deepseek-v4.1-flash' })
+  assert.notEqual(first.session_id, second.session_id)
+})
+
+test('账号级限流错误事件映射为 RATE_LIMIT 并给出可操作提示', async () => {
+  const adapter = adapterWith(async () =>
+    responseFrom([
+      'event: error\ndata: {"code":4011,"message":"We\'re sorry, your requests have exceeded the rate limit. Please wait and try again later.","extra":null}\n\n',
+      'event: done\ndata: {"finish_reason":"stop"}\n\n',
+    ]),
+  )
+  await assert.rejects(
+    async () => {
+      for await (const _chunk of adapter.stream({ model: 'deepseek-v4.1-flash' })) {
+        // 流在错误事件处终止，不产生内容分片。
+      }
+    },
+    (error: unknown) => {
+      const failure = error as { code?: string; message?: string }
+      assert.equal(failure.code, 'RATE_LIMIT')
+      assert.match(failure.message ?? '', /限流/)
+      assert.match(failure.message ?? '', /deepseek-v4\.1-flash/)
+      return true
+    },
+  )
+})
+
+test('没有错误码但文案是限流时同样映射为 RATE_LIMIT', async () => {
+  const adapter = adapterWith(async () =>
+    responseFrom(['event: error\ndata: {"message":"Too many requests"}\n\n']),
+  )
+  await assert.rejects(
+    async () => {
+      for await (const _chunk of adapter.stream({ model: 'qwen3.8-flash' })) {
+        // 同上。
+      }
+    },
+    (error: unknown) => (error as { code?: string }).code === 'RATE_LIMIT',
+  )
+})
