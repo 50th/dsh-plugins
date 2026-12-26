@@ -206,3 +206,45 @@ test('没有错误码但文案是限流时同样映射为 RATE_LIMIT', async () 
     (error: unknown) => (error as { code?: string }).code === 'RATE_LIMIT',
   )
 })
+
+test('HTTP 403 access_rejected 不再误报为登录失效', async () => {
+  const adapter = adapterWith(async () =>
+    new Response('{"code":4011,"message":"access_rejected [U002]"}', {
+      status: 403,
+      headers: { 'content-type': 'application/json' },
+    }),
+  )
+  await assert.rejects(
+    async () => {
+      for await (const _chunk of adapter.stream({ model: 'deepseek-v4.1-flash-1214' })) {
+        // 错误响应不产生内容分片。
+      }
+    },
+    (error: unknown) => {
+      const failure = error as { code?: string; message?: string }
+      assert.equal(failure.code, 'INVALID_REQUEST')
+      assert.match(failure.message ?? '', /access_rejected/)
+      assert.doesNotMatch(failure.message ?? '', /重新登录/)
+      return true
+    },
+  )
+})
+
+test('access_rejected 的 4011 错误事件不映射为限流', async () => {
+  const adapter = adapterWith(async () =>
+    responseFrom(['event: error\ndata: {"code":4011,"message":"access_rejected [U002]"}\n\n']),
+  )
+  await assert.rejects(
+    async () => {
+      for await (const _chunk of adapter.stream({ model: 'deepseek-v4.1-flash-1214' })) {
+        // 错误事件不产生内容分片。
+      }
+    },
+    (error: unknown) => {
+      const failure = error as { code?: string; message?: string }
+      assert.equal(failure.code, 'INVALID_REQUEST')
+      assert.match(failure.message ?? '', /access_rejected/)
+      return true
+    },
+  )
+})

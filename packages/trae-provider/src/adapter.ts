@@ -291,6 +291,13 @@ function failure(message: string, code: string, status?: number): TraeError {
 
 function classifyHttp(status: number, detail: string): TraeError {
   const text = detail.slice(0, 500)
+  if (status === 403 && /access_rejected|\[U002\]/i.test(detail)) {
+    return failure(
+      `Trae 网关拒绝了该请求路由（HTTP 403，access_rejected）。登录态与积分可能仍然有效，通常是客户端协议或网关策略变更。${text}`,
+      'INVALID_REQUEST',
+      status,
+    )
+  }
   if (status === 401 || status === 403) {
     return failure(`Trae 拒绝了这个登录态（HTTP ${status}）。请在 Trae 桌面端重新登录后重启 DSH。${text}`, 'AUTH', status)
   }
@@ -310,6 +317,12 @@ function isRateLimitEvent(code: unknown, text: string): boolean {
 
 function classifyEvent(code: unknown, message: unknown): TraeError {
   const text = typeof message === 'string' ? message : JSON.stringify(message ?? {})
+  if (Number(code) === RATE_LIMIT_CODE && /access_rejected|\[U002\]/i.test(text)) {
+    return failure(
+      `Trae 网关拒绝了该请求路由（access_rejected）。登录态与积分可能仍然有效，通常是客户端协议或网关策略变更。${text}`,
+      'INVALID_REQUEST',
+    )
+  }
   if (isRateLimitEvent(code, text)) {
     return failure(
       `Trae 账号触发限流${Number(code) === RATE_LIMIT_CODE ? '（4011）' : ''}：${text}。` +

@@ -28,6 +28,8 @@ export interface TraeSession {
   machineId?: string
   /** Trae 客户端自己注册的设备 id（`iCubeAuthInfo://icube-dc:<id>` 的后缀）。 */
   deviceId?: string
+  /** storage.json 中的 `iCubeLastVersion`（点分构建号，例如 `2.3.124243`）。 */
+  buildVersion?: string
   [key: string]: unknown
 }
 
@@ -110,10 +112,28 @@ export function defaultAppDirs(): string[] {
   ]
 }
 
-function normalizeAppDir(appDir: string | undefined): string | undefined {
+/**
+ * 归一化用户给的 Trae 数据目录：允许直接给应用目录或已经指到 `User`。
+ * @param appDir 原始配置。
+ * @returns 指向 `User` 的目录；配置为空时返回 undefined。
+ */
+export function normalizeAppDir(appDir: string | undefined): string | undefined {
   if (appDir === undefined || appDir === null || String(appDir).trim() === '') return undefined
   const value = String(appDir).trim()
   return /[\\/]User$/.test(value) ? value : join(value, 'User')
+}
+
+/**
+ * 候选 Trae 用户数据目录：显式配置优先，其余按平台默认顺序补齐。
+ * @param [appDir] 显式配置的目录。
+ * @returns 去重后的绝对目录列表。
+ */
+export function appDirCandidates(appDir?: string): string[] {
+  const explicit = normalizeAppDir(appDir ?? process.env.TRAE_APP_DIR)
+  const candidates = [explicit, ...defaultAppDirs()].filter(
+    (value): value is string => typeof value === 'string',
+  )
+  return [...new Set(candidates)]
 }
 
 function readStorage(appDir: string): TraeSession | undefined {
@@ -125,12 +145,14 @@ function readStorage(appDir: string): TraeSession | undefined {
     ? (JSON.parse(encoded) as TraeSession)
     : decryptStorageValue(encoded)
   const machineId = storage['telemetry.machineId']
+  const buildVersion = storage['iCubeLastVersion']
   const deviceKey = Object.keys(storage).find((key) => key.startsWith(DEVICE_KEY_PREFIX))
   const deviceId = deviceKey?.slice(DEVICE_KEY_PREFIX.length)
   return {
     ...auth,
     appDir,
     ...(typeof machineId === 'string' ? { machineId } : {}),
+    ...(typeof buildVersion === 'string' && buildVersion !== '' ? { buildVersion } : {}),
     // 网关按客户端自己注册的设备 id 做风控：用自造的 id 会被直接以 4011 拒绝。
     ...(typeof deviceId === 'string' && deviceId !== '' ? { deviceId } : {}),
   }
@@ -158,9 +180,7 @@ export class TraeAuth {
    */
   async current(): Promise<TraeSession | undefined> {
     if (this.session !== undefined) return this.session
-    const candidates = [this.explicitAppDir, ...defaultAppDirs()].filter(
-      (value): value is string => typeof value === 'string',
-    )
+    const candidates = appDirCandidates(this.explicitAppDir)
     const failures: string[] = []
     for (const appDir of candidates) {
       try {
@@ -253,6 +273,12 @@ export function deviceHeaders(session: TraeSession | undefined): { machineId: st
   const registered = typeof session?.deviceId === 'string' ? session.deviceId.trim() : ''
   return {
     machineId,
-    deviceId: registered !== '' ? registered : createHash('sha256').update(machineId).digest('hex').slice(0, 32),
+    deviceId: registered !== '' ? registered : deriveNumericDeviceId(machineId),
   }
+}
+
+/** 网关只接受不超过 16 位的纯数字设备号；缺失时按 machineId 派生稳定的 16 位数字。 */
+function deriveNumericDeviceId(machineId: string): string {
+  const digest = createHash('sha256').update(machineId).digest('hex').slice(0, 16)
+  return (BigInt('0x' + digest) % 10_000_000_000_000_000n).toString().padStart(16, '0')
 }

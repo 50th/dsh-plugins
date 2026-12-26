@@ -59,7 +59,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 | 字段 | 说明 |
 |------|------|
 | `appDir` | Trae 的 User 数据目录，默认按平台探测（Windows：`%APPDATA%\\Trae CN\\User`） |
-| `baseUrl` | 覆盖聊天网关地址，默认 `https://trae-api-cn.mchost.guru` |
+| `baseUrl` | 覆盖聊天网关地址并改用旧版 `llm_utils_chat` 明文协议；默认走 Trae CN agent-v3 协议 |
 
 也可用环境变量 `TRAE_APP_DIR` / `TRAE_CHAT_BASE` 覆盖。
 
@@ -67,11 +67,13 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 
 | 环节 | 端点 |
 |------|------|
-| 聊天 | `POST https://trae-api-cn.mchost.guru/api/agent/v3/llm_utils_chat`（`function: chat_v3`） |
+| 聊天（Trae CN 主通道） | `POST https://api5-normal.mchost.guru/api/agent/v3/create_agent_task`（`function: solo_agent`，请求体 AES-256-GCM 加密） |
+| 聊天（回退/非 CN） | `POST https://trae-api-cn.mchost.guru/api/agent/v3/llm_utils_chat`（`function: chat_v3`） |
 | 模型列表 | `GET https://trae-api-cn.mchost.guru/api/ide/v1/model_list?type=chat` |
 | 积分 | `POST https://api.trae.cn/trae/api/v2/pay/user_current_entitlement_list` |
 | 续期 | `POST https://api.trae.cn/cloudide/api/v3/trae/oauth/ExchangeToken` |
 
+- Trae CN 3.4.x 客户端的主对话已改用 `create_agent_task`；新网关会对 `llm_utils_chat` 直接返回 HTTP 403 `access_rejected [U002]`。agent-v3 请求头需带 `x-plugin-channel: stable_cn`、`User-Agent: TraeClient/TTNet`、`X-Harness: 1` 等客户端标识，请求体用客户端协议密钥加密；
 - 工具 schema 的 `parameters` 必须序列化成 JSON **字符串**，这是网关的字段形状；
 - 推理档位映射为 `light` / `high` / `extra_high`，按模型返回它实际支持的档位与默认档位；
 - 目录条目记录模型真实窗口，但 `capacity()` 对外统一按 200K 上报（网关 4026 限制）；
