@@ -8,9 +8,10 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import { TraeAuth } from './auth.js'
+import { TraeAuth, appDirCandidates } from './auth.js'
 import { TraeUpstream } from './upstream.js'
 import { TraeCatalog } from './catalog.js'
+import { TraeModelCache } from './trae-cache.js'
 import { createTraeAdapter } from './adapter.js'
 import { CreditStatus, trustedOrigin, type StatusDocument } from './status.js'
 
@@ -72,7 +73,11 @@ export function apply(context: Context, config?: PluginConfig): void {
   const settings = config ?? {}
   const auth = new TraeAuth({ appDir: settings.appDir })
   const upstream = new TraeUpstream(auth, { baseUrl: settings.baseUrl })
-  const catalog = new TraeCatalog({ upstream })
+  const cache = new TraeModelCache({
+    userDirs: () => appDirCandidates(settings.appDir),
+    userId: async () => (await auth.current())?.userId,
+  })
+  const catalog = new TraeCatalog({ upstream, cache })
   const adapter = createTraeAdapter({ upstream, catalog })
   const status = new CreditStatus({
     auth,
