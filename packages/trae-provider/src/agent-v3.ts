@@ -35,6 +35,8 @@ const FALLBACK_APP_VERSION = '3.4.44'
 const VERSION_CODE_FALLBACK = '20261124'
 /** 新网关会以 4011 拒绝过短的 `available_tool_list`。 */
 const AVAILABLE_TOOL_SLOTS = 16
+/** 实测网关对解密后的请求体有约 3 MiB 上限，超出会返回 403 access_rejected。 */
+const MAX_AGENT_V3_BODY_BYTES = 3 * 1024 * 1024
 
 /** 从本机 Trae 客户端与登录态解析出的请求身份。 */
 export interface TraeIdentity {
@@ -49,9 +51,21 @@ export interface TraeIdentity {
   osVersion: string
 }
 
+/** agent-v3 请求体超过网关大小上限；上游据此决定是否回退旧通道。 */
+export class AgentV3BodyTooLargeError extends Error {
+  constructor(readonly bytes: number) {
+    super(
+      `Trae agent-v3 请求体约 ${(bytes / 1024 / 1024).toFixed(1)} MiB，超过网关 3 MiB 上限；请精简上下文或开启新会话。`,
+    )
+    this.name = 'AgentV3BodyTooLargeError'
+  }
+}
+
 /** `buildAgentV3Body` 的产物。 */
 export interface AgentV3BuildResult {
   body: Record<string, unknown>
+  /** 与 body 对应的 JSON 文本，供上游直接加密，避免再次序列化。 */
+  json: string
   /** 声明给上游的工具名集合，用于解包模型返回的工具调用。 */
   allowed: ReadonlySet<string>
 }
@@ -626,9 +640,11 @@ function renderVariables(
     enable_terminal_tool: null,
     enable_plan_mode: null,
     language: '',
-    raw_input: prompt,
+    // 网关按 `input` / `user_input` 拼装模型输入；prompt 只放一份，
+    // 避免长会话把请求体撑过网关 3 MiB 上限（实测超出会返回 403 U002）。
+    raw_input: '',
     input: prompt,
-    user_input: prompt,
+    user_input: '',
     doc_type: '',
     sandbox_mode_enabled: 'true',
     sandbox_filesystem_config: '',
@@ -665,7 +681,6 @@ export function buildAgentV3Body(
 
   const { prompt, systemPrompt } = flattenMessages(messages)
   const toolInfo = toolInfoOf(wire)
-  const query = JSON.stringify([{ type: 'text', data: { content: prompt } }])
   const variables = renderVariables(uid, identity.deviceId, model, prompt, systemPrompt, identity)
   const rawRules =
     systemPrompt === ''
@@ -694,11 +709,13 @@ export function buildAgentV3Body(
     session_type: 'side_chat',
     permission_profile_id: 'auto_approval',
     extra: { auth_token: session.token, user_scope: 'marscode' },
-    query,
+    // 模型实际读取 render_context.variables.input；query / user_input 只保留
+    // 字段形状，避免同一份长 prompt 被重复序列化多次。
+    query: '',
     user_input: {
       id: randomBytes(12).toString('hex'),
-      messages: [{ type: 'text', text_content: prompt }],
-      query,
+      messages: [{ type: 'text', text_content: '' }],
+      query: '',
     },
     history_id_list: [],
     missing_history: null,
@@ -737,7 +754,10 @@ export function buildAgentV3Body(
   if (typeof wire.reasoning_effort === 'string' && wire.reasoning_effort !== '') {
     body.reasoning_effort_level = wire.reasoning_effort
   }
-  return { body, allowed: toolInfo.allowed }
+  const json = JSON.stringify(body)
+  const bytes = Buffer.byteLength(json, 'utf8')
+  if (bytes > MAX_AGENT_V3_BODY_BYTES) throw new AgentV3BodyTooLargeError(bytes)
+  return { body, json, allowed: toolInfo.allowed }
 }
 
 interface AgentV3ToolSlot {

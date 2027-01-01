@@ -10,6 +10,7 @@
 
 import os from 'node:os'
 import {
+  AgentV3BodyTooLargeError,
   buildAgentV3Body,
   buildAgentV3Headers,
   encryptAgentV3Body,
@@ -167,7 +168,7 @@ export class TraeUpstream {
     ): Promise<{ response: Response; allowed: ReadonlySet<string> }> => {
       const identity = resolveIdentity(session)
       const built = buildAgentV3Body(body as Record<string, unknown>, session, identity)
-      const encrypted = encryptAgentV3Body(JSON.stringify(built.body))
+      const encrypted = encryptAgentV3Body(built.json)
       const headers = buildAgentV3Headers(session, identity, encrypted.pin, encrypted.requestedAt)
       const response = await fetch(`${TRAE_AGENT_V3_ORIGIN}${TRAE_AGENT_V3_PATH}`, {
         method: 'POST',
@@ -178,11 +179,21 @@ export class TraeUpstream {
       return { response, allowed: built.allowed }
     }
 
-    let result = await perform(first)
-    if (result.response.status === 401) {
-      const refreshed = await this.auth.ensureFresh(true)
-      result = await perform(refreshed)
-      if (result.response.status === 401) this.auth.invalidate()
+    let result: { response: Response; allowed: ReadonlySet<string> }
+    try {
+      result = await perform(first)
+      if (result.response.status === 401) {
+        const refreshed = await this.auth.ensureFresh(true)
+        result = await perform(refreshed)
+        if (result.response.status === 401) this.auth.invalidate()
+      }
+    } catch (error) {
+      // 请求体超限时无法按 agent-v3 发出，改走旧通道；旧通道也失败则保留超限错误。
+      if (error instanceof AgentV3BodyTooLargeError) {
+        const fallback = await this.tryLegacyChat(body, signal)
+        if (fallback !== null) return fallback
+      }
+      throw error
     }
     const { response, allowed } = result
     if (response.ok) {
@@ -190,12 +201,34 @@ export class TraeUpstream {
       if (contentType.includes('text/event-stream')) return translateAgentV3Response(response, allowed)
       return response
     }
-    // 路由/协议不匹配时回退旧网关（例如企业或国际通道）；其余错误直接返回。
+    // 路由/协议不匹配时尝试旧网关（例如旧版 CN 客户端或企业通道）；
+    // 若旧网关也失败或抛错，返回 agent-v3 的原始错误，避免被旧通道错误掩盖。
     if (response.status === 400 || response.status === 403 || response.status === 404) {
-      await response.body?.cancel().catch(() => {})
-      return this.legacyChat(body, signal)
+      const fallback = await this.tryLegacyChat(body, signal)
+      if (fallback !== null) {
+        await response.body?.cancel().catch(() => {})
+        return fallback
+      }
+      return response
     }
     return response
+  }
+
+  /**
+   * 旧通道回退：只有拿到 2xx 响应才算成功；非 2xx 或网络/超时异常都返回 null，
+   * 并释放非 2xx 的响应体，由调用方保留主通道错误。
+   */
+  private async tryLegacyChat(body: unknown, signal?: AbortSignal): Promise<Response | null> {
+    try {
+      const fallback = await this.legacyChat(body, signal)
+      if (fallback.ok) return fallback
+      await fallback.body?.cancel().catch(() => {})
+      return null
+    } catch (error) {
+      // 调用方主动取消时不要把取消错误吞成主通道错误。
+      if (signal?.aborted) throw error
+      return null
+    }
   }
 
   /** 旧版 `llm_utils_chat` 明文 JSON 请求。 */

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createDecipheriv } from 'node:crypto'
 import test from 'node:test'
 import {
+  AgentV3BodyTooLargeError,
   buildAgentV3Body,
   buildAgentV3Headers,
   encryptAgentV3Body,
@@ -142,7 +143,9 @@ test('agent-v3 请求体把线协议消息与工具转换成 solo_agent 任务',
       },
     ],
   }
-  const { body, allowed } = buildAgentV3Body(wire, session, identity)
+  const { body, json, allowed } = buildAgentV3Body(wire, session, identity)
+  // 复用同一份 JSON 文本加密，不再重复序列化。
+  assert.equal(json, JSON.stringify(body))
   assert.equal(body.function, 'solo_agent')
   assert.equal(body.agent_type, 'solo_agent')
   assert.equal(body.config_name, 'deepseek-v4.1-flash-1214')
@@ -158,11 +161,13 @@ test('agent-v3 请求体把线协议消息与工具转换成 solo_agent 任务',
   assert.equal((body.extra as Record<string, unknown>).auth_token, 'tok-123')
   assert.equal((body.extra as Record<string, unknown>).user_scope, 'marscode')
 
-  const query = JSON.parse(String(body.query)) as Array<{ type: string; data: { content: string } }>
-  assert.equal(query[0]?.type, 'text')
-  assert.equal(query[0]?.data.content, 'User: 读取文件')
-  const userInput = body.user_input as { messages: Array<{ text_content: string }> }
-  assert.equal(userInput.messages[0]?.text_content, 'User: 读取文件')
+  assert.equal(body.query, '')
+  const userInput = body.user_input as {
+    messages: Array<{ text_content: string }>
+    query: string
+  }
+  assert.equal(userInput.messages[0]?.text_content, '')
+  assert.equal(userInput.query, '')
   const rules = body.raw_rules as Array<{ content: string; rule_type: string }>
   assert.equal(rules[0]?.content, '系统规则')
   assert.equal(rules[0]?.rule_type, 'always_apply')
@@ -196,6 +201,42 @@ test('agent-v3 请求体把线协议消息与工具转换成 solo_agent 任务',
   assert.equal(variables.powered_by, 'deepseek-v4.1-flash-1214')
   assert.equal(variables.unique_user_id, '1234567890123456')
   assert.equal(variables.custom_agent_prompt, '系统规则')
+  assert.equal(variables.input, 'User: 读取文件')
+  assert.equal(variables.raw_input, '')
+  assert.equal(variables.user_input, '')
+  // 同一份 prompt 只能序列化一次，否则长会话会超过网关 3 MiB 上限。
+  assert.equal(JSON.stringify(body).split('User: 读取文件').length - 1, 1)
+})
+
+test('agent-v3 长 prompt 只保留单份并拒绝超过 3 MiB 的请求体', () => {
+  const marker = '重要背景：代号是蓝鲸。'
+  const longText = marker + '测试内容'.repeat(20000)
+  const wire = {
+    model: 'm',
+    messages: [{ role: 'user', content: [{ type: 'text', text: longText }] }],
+  }
+  const { body } = buildAgentV3Body(wire, session, identity)
+  const json = JSON.stringify(body)
+  assert.equal(json.split(marker).length - 1, 1)
+  assert.ok(Buffer.byteLength(json, 'utf8') < 1024 * 1024)
+
+  assert.throws(
+    () =>
+      buildAgentV3Body(
+        {
+          model: 'm',
+          messages: [
+            { role: 'user', content: [{ type: 'text', text: '超'.repeat(1_200_000) }] },
+          ],
+        },
+        session,
+        identity,
+      ),
+    (error: unknown) =>
+      error instanceof AgentV3BodyTooLargeError &&
+      error.bytes > 3 * 1024 * 1024 &&
+      /3 MiB/.test(error.message),
+  )
 })
 
 test('agent-v3 在工具结果之后使用对话转录格式', () => {
@@ -213,8 +254,10 @@ test('agent-v3 在工具结果之后使用对话转录格式', () => {
     ],
   }
   const { body } = buildAgentV3Body(wire, session, identity)
-  const query = JSON.parse(String(body.query)) as Array<{ data: { content: string } }>
-  const prompt = query[0]!.data.content
+  const variables = JSON.parse(
+    String((body.render_context as { variables: string }).variables),
+  ) as { input: string }
+  const prompt = variables.input
   assert.match(prompt, /^## Conversation Transcript/)
   assert.match(prompt, /User: 读文件/)
   assert.match(prompt, /Assistant \[tool_call read\(c1\)\]: \{"path":"a"\}/)

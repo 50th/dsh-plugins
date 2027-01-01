@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { TraeAuth, TraeSession } from '../src/auth.ts'
+import { AgentV3BodyTooLargeError } from '../src/agent-v3.ts'
 import { TraeUpstream } from '../src/upstream.ts'
 
 const cnSession: TraeSession = {
@@ -152,6 +153,93 @@ test('agent-v3 路由被拒时回退旧版 llm_utils_chat', async () => {
     assert.equal(urls[0], 'https://api5-normal.mchost.guru/api/agent/v3/create_agent_task')
     assert.equal(urls[1], 'https://trae-api-cn.mchost.guru/api/agent/v3/llm_utils_chat')
     assert.match(await response.text(), /旧通道/)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('agent-v3 与旧通道都失败时返回 agent-v3 的原始错误', async () => {
+  const original = globalThis.fetch
+  const urls: string[] = []
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    urls.push(String(url))
+    if (urls.length === 1) {
+      return jsonResponse('{"code":4000,"message":"agent-v3 rejected"}', 400)
+    }
+    return jsonResponse('{"code":4011,"message":"access_rejected [U002]"}', 403)
+  }) as typeof fetch
+  try {
+    const upstream = new TraeUpstream(mockAuth() as unknown as TraeAuth)
+    const response = await upstream.chat({
+      model: 'm',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    })
+    assert.equal(urls.length, 2)
+    assert.equal(response.status, 400)
+    assert.match(await response.text(), /agent-v3 rejected/)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('旧通道回退抛错时返回 agent-v3 的原始错误', async () => {
+  const original = globalThis.fetch
+  const urls: string[] = []
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    urls.push(String(url))
+    if (urls.length === 1) {
+      return jsonResponse('{"code":4000,"message":"agent-v3 rejected"}', 400)
+    }
+    throw new Error('legacy network down')
+  }) as typeof fetch
+  try {
+    const upstream = new TraeUpstream(mockAuth() as unknown as TraeAuth)
+    const response = await upstream.chat({
+      model: 'm',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    })
+    assert.equal(urls.length, 2)
+    assert.equal(response.status, 400)
+    assert.match(await response.text(), /agent-v3 rejected/)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('agent-v3 请求体超限时回退旧通道', async () => {
+  const original = globalThis.fetch
+  const urls: string[] = []
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    urls.push(String(url))
+    return sseResponse('event: output\ndata: {"response":"旧通道"}\n\n')
+  }) as typeof fetch
+  try {
+    const upstream = new TraeUpstream(mockAuth() as unknown as TraeAuth)
+    const response = await upstream.chat({
+      model: 'm',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '超'.repeat(1_200_000) }] }],
+    })
+    assert.equal(urls.length, 1)
+    assert.equal(urls[0], 'https://trae-api-cn.mchost.guru/api/agent/v3/llm_utils_chat')
+    assert.match(await response.text(), /旧通道/)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('agent-v3 请求体超限且旧通道失败时抛出超限错误', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = (async () =>
+    jsonResponse('{"code":4011,"message":"access_rejected [U002]"}', 403)) as typeof fetch
+  try {
+    const upstream = new TraeUpstream(mockAuth() as unknown as TraeAuth)
+    await assert.rejects(
+      upstream.chat({
+        model: 'm',
+        messages: [{ role: 'user', content: [{ type: 'text', text: '超'.repeat(1_200_000) }] }],
+      }),
+      AgentV3BodyTooLargeError,
+    )
   } finally {
     globalThis.fetch = original
   }
