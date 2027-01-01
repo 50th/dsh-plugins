@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session inputs",
+    "description": "Show each turn's user input in the session panel, including full history and attachment counts."
+  }
+}

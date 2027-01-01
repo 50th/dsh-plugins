@@ -1,0 +1,4 @@
+- insert:
+    - id: session-inputs
+      name: 'dsh-session-inputs'
+      config: {}
